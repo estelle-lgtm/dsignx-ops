@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-11-27.64';
+import './platform.js?v=2026-12-03.65';
 
 (function(){
   "use strict";
@@ -1999,7 +1999,7 @@ import './platform.js?v=2026-11-27.64';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-11-27.64</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-03.65</span></div>' +
       '</div>'
     );
   }
@@ -2341,6 +2341,7 @@ import './platform.js?v=2026-11-27.64';
     if(STATE.reportView==='age' && canSeeSalesReports()) return renderAgeReport();
     if(STATE.reportView==='quotes' && canSeeSalesReports()) return renderQuoteStats(range);
     if(STATE.reportView==='profiles' && canSeeSalesReports()) return renderProfileReport();
+    if(STATE.reportView==='reprint' && canReprint()) return renderReprintReport();
     var data = commissionRows(range);
     var isMonth = rangeIsMonth(range);
     var periodWord = isMonth ? 'month' : 'period';
@@ -4608,6 +4609,10 @@ import './platform.js?v=2026-11-27.64';
       else if(action==='receipt-save'){ saveReceipt(); }
       else if(action==='receipt-close'){ STATE.receiptForm = null; render(); }
       else if(action==='receipt-pdf'){ downloadReceipt(el.getAttribute('data-id')); }
+      else if(action==='rp-view'){ viewReceipt(el.getAttribute('data-id')); }
+      else if(action==='rp-range'){ reprintRange(el.getAttribute('data-r')); }
+      else if(action==='rp-method'){ STATE.rpMethod = el.getAttribute('data-m'); STATE.rpLimit = 100; render(); }
+      else if(action==='rp-more'){ STATE.rpLimit = (STATE.rpLimit||100) + 100; render(); }
       else if(action==='receipt-wa'){ sendReceiptWhatsapp(el.getAttribute('data-id')); }
       else if(action==='receipt-void'){ voidReceipt(el.getAttribute('data-id')); }
       else if(action==='cashup-save'){ saveCashup(); }
@@ -4663,6 +4668,8 @@ import './platform.js?v=2026-11-27.64';
       if(e.target.id==='importFile'){ importBackupFile(e.target.files[0]); e.target.value=''; }
       if(e.target.id==='productFile'){ importProductsFile(e.target.files[0]); e.target.value=''; }
       if(e.target.hasAttribute && e.target.hasAttribute('data-stmt-sel')){ var sk2 = e.target.getAttribute('data-stmt-sel'); if(e.target.checked) STATE.stmtSel[sk2] = true; else delete STATE.stmtSel[sk2]; render(); return; }
+      if(e.target.id==='rpFrom' || e.target.id==='rpTo'){ STATE[e.target.id] = e.target.value; STATE.rpPreset = ''; STATE.rpLimit = 100; render(); return; }
+      if(e.target.id==='rpVoided'){ STATE.rpVoided = e.target.checked; render(); return; }
       if(e.target.id==='custTxFrom' || e.target.id==='custTxTo'){ STATE.custTx = STATE.custTx || {}; STATE.custTx[e.target.id==='custTxFrom'?'from':'to'] = e.target.value; STATE.custTx.preset = ''; render(); return; }
       if(e.target.id==='quoteFrom' || e.target.id==='quoteTo'){ STATE[e.target.id] = e.target.value; render(); return; }
       if(e.target.id==='quoteDateBy'){ STATE.quoteDateBy = e.target.value; render(); return; }
@@ -4722,6 +4729,7 @@ import './platform.js?v=2026-11-27.64';
       if(e.target.id==='opSearch' && STATE.opQuery!==e.target.value){ STATE.opQuery = e.target.value; render(); focusEl('opSearch'); }
       if(e.target.id==='stmtSearch' && STATE.stmtQuery!==e.target.value){ STATE.stmtQuery = e.target.value; render(); focusEl('stmtSearch'); }
       if(e.target.id==='msgText'){ STATE.msgDraft = e.target.value; }
+      if(e.target.id==='rpSearch' && STATE.rpQuery!==e.target.value){ STATE.rpQuery = e.target.value; STATE.rpLimit = 100; render(); return; }
       if(e.target.id==='quoteSearch' && STATE.quoteQuery!==e.target.value){ STATE.quoteQuery = e.target.value; render(); focusEl('quoteSearch'); return; }
       if(e.target.id==='chatCompose'){ var p = currentChatPhone(); if(p){ STATE.chatDraft[p] = e.target.value; } }
       if(e.target.id==='inviteMsg'){ STATE.inviteDraftText = e.target.value; }
@@ -5608,7 +5616,11 @@ import './platform.js?v=2026-11-27.64';
     doc.setFillColor(MAROON[0],MAROON[1],MAROON[2]); doc.rect(L, y, W, 9, 'F');
     font('bold', 7.6); doc.setTextColor(255,255,255); doc.text('DESCRIPTION', L+2, y+5.8); doc.text('AMOUNT '+(cfg.currency||'ZAR'), R-2, y+5.8, {align:'right'});
     y += 15;
-    var desc = r.kind==='prepayment'
+    var desc = r.kind==='onaccount'
+      ? ('Payment received on account — not yet allocated to an invoice'+(r.bankReference?(' (ref '+r.bankReference+')'):''))
+      : r.method==='alloc'
+      ? ('Overpayment '+(r.sourceNumber||'')+' allocated to '+(r.invoiceNumber ? 'invoice '+r.invoiceNumber : 'job '+(r.jobNumber||''))+(r.jobTitle?(' — '+r.jobTitle):''))
+      : r.kind==='prepayment'
       ? ('Pre-payment / deposit for job '+(r.jobNumber||'')+(r.jobTitle?(' — '+r.jobTitle):''))
       : ('Payment received on invoice '+(r.invoiceNumber||'')+(r.jobTitle?(' — '+r.jobTitle):''));
     font('normal', 9); color(INK);
@@ -6390,11 +6402,87 @@ import './platform.js?v=2026-11-27.64';
     Object.keys(t).forEach(function(k){ if(typeof t[k]==='number' && k!=='days' && k!=='done' && k!=='open') t[k] = round2(t[k]); });
     return t;
   }
+  /* ============================ reports: reprint receipt (update 65) ============================
+   * Find any receipt by number, customer, invoice or job number, amount, date or payment method,
+   * then view it, download it again or send it to the customer on WhatsApp. */
+  function canReprint(){ return canSeeSalesReports() || canCashup(); }
+  function reprintRange(r){
+    var t = todayIso();
+    if(r==='today'){ STATE.rpFrom = t; STATE.rpTo = t; }
+    else if(r==='week'){ STATE.rpFrom = addDays(t, -6); STATE.rpTo = t; }
+    else if(r==='month'){ STATE.rpFrom = t.slice(0,8)+'01'; STATE.rpTo = t; }
+    else if(r==='last'){ var d = new Date(Number(t.slice(0,4)), Number(t.slice(5,7))-2, 1); var y = d.getFullYear(), m = String(d.getMonth()+1).padStart(2,'0');
+      STATE.rpFrom = y+'-'+m+'-01'; STATE.rpTo = y+'-'+m+'-'+String(new Date(y, d.getMonth()+1, 0).getDate()).padStart(2,'0'); }
+    else { STATE.rpFrom = ''; STATE.rpTo = ''; }
+    STATE.rpPreset = r; STATE.rpLimit = 100; render();
+  }
+  function reprintList(){
+    var q = String(STATE.rpQuery||'').trim().toLowerCase(), qn = q.replace(/[^0-9.]/g,'');
+    var f = STATE.rpFrom||'', t = STATE.rpTo||'', m = STATE.rpMethod||'all';
+    if(f && t && f > t){ var x = f; f = t; t = x; }
+    return (STATE.receipts||[]).filter(function(r){
+      if(r.voided && !STATE.rpVoided) return false;
+      var d = String(r.date||'').slice(0,10);
+      if(f && d < f) return false;
+      if(t && d > t) return false;
+      if(m!=='all' && (r.method||'cash')!==m) return false;
+      if(!q) return true;
+      var o = r.orderId ? STATE.orders.find(function(z){ return z.id===r.orderId; }) : null;
+      var hay = [r.number, r.customerName, r.invoiceNumber, r.jobNumber, r.jobTitle, r.phone, r.bankReference, r.sourceNumber, r.note, o && o.invoiceNumber, o && o.jobNumber, o && o.customerName].join(' ').toLowerCase();
+      if(hay.indexOf(q) >= 0) return true;
+      return !!qn && /^\d+(\.\d+)?$/.test(qn) && Math.abs((Number(r.amount)||0) - Number(qn)) < 0.005;
+    }).sort(function(a,b){ return String(b.date||'').localeCompare(String(a.date||'')) || String(b.number||'').localeCompare(String(a.number||'')); });
+  }
+  function viewReceipt(id){
+    var r = STATE.receipts.find(function(x){ return x.id===id; }); if(!r) return;
+    var built = receiptPdf(r); if(!built) return;
+    closeCustTxPreview(true);
+    STATE.custTxPreview = {url:URL.createObjectURL(built.blob), blob:built.blob, filename:built.filename};
+    render();
+  }
+  function renderReprintReport(){
+    var all = reprintList(), lim = STATE.rpLimit || 100, list = all.slice(0, lim);
+    var tot = round2(all.reduce(function(a,r){ return a + (r.voided ? 0 : (Number(r.amount)||0)); }, 0));
+    var pr = STATE.rpPreset || (STATE.rpFrom||STATE.rpTo ? '' : 'all');
+    var chip = function(k, l){ return '<button class="chip-toggle'+(pr===k?' active':'')+'" data-action="rp-range" data-r="'+k+'">'+l+'</button>'; };
+    var mchip = function(k, l){ return '<button class="chip-toggle'+((STATE.rpMethod||'all')===k?' active':'')+'" data-action="rp-method" data-m="'+k+'">'+l+'</button>'; };
+    var wa = !!STATE.mcp;
+    var rows = list.map(function(r){
+      var ref = r.invoiceNumber || r.jobNumber || (r.kind==='onaccount' ? 'On account' : '');
+      return '<tr'+(r.voided?' class="rp-void"':'')+'><td>'+shortDate(r.date)+'</td><td class="mono"><strong>'+escapeHtml(r.number||'')+'</strong></td>' +
+        '<td>'+escapeHtml(r.customerName||'')+(r.phone?'<div class="hint" style="margin:0;">'+escapeHtml(r.phone)+'</div>':'')+'</td>' +
+        '<td class="mono">'+escapeHtml(ref)+(r.jobTitle?'<div class="hint" style="margin:0; font-family:inherit;">'+escapeHtml(r.jobTitle)+'</div>':'')+'</td>' +
+        '<td>'+methodLabel(r.method)+(r.fromXero?' <span class="pay-chip pay-part">Xero</span>':'')+'</td>' +
+        '<td class="num">'+money(r.amount)+'</td>' +
+        '<td>'+(r.voided ? '<span class="pay-chip pay-unpaid" title="'+escapeHtml(r.voidReason||'')+'">Voided</span>' : '<span class="pay-chip pay-paid">Valid</span>')+'</td>' +
+        '<td class="rp-actions"><button class="btn btn-sm" data-action="rp-view" data-id="'+r.id+'">View</button><button class="btn btn-sm" data-action="receipt-pdf" data-id="'+r.id+'">Download</button>' +
+          (wa && waPhone(r.phone) && !r.voided ? '<button class="btn btn-ghost btn-sm" data-action="receipt-wa" data-id="'+r.id+'">WhatsApp</button>' : '') + '</td></tr>';
+    }).join('');
+    return '<div class="topline"><div><h1>Reports</h1><div class="sub">Reprint receipt &middot; find a receipt and view, download or resend it</div></div>' + exampleBadge() + '</div>' +
+      reportSwitcher() +
+      '<div class="panel qdate-panel"><div class="qdate-bar">' +
+        '<div class="search" style="flex:1; min-width:240px; max-width:440px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><input type="text" id="rpSearch" placeholder="Receipt no, customer, invoice or job no, phone or amount" value="'+escapeHtml(STATE.rpQuery||'')+'"></div>' +
+        '<label class="qdate-f">From <input type="date" id="rpFrom" value="'+escapeHtml(STATE.rpFrom||'')+'"></label>' +
+        '<label class="qdate-f">To <input type="date" id="rpTo" value="'+escapeHtml(STATE.rpTo||'')+'"></label>' +
+      '</div><div class="qdate-bar" style="margin-top:8px;">' +
+        chip('today','Today') + chip('week','Last 7 days') + chip('month','This month') + chip('last','Last month') + chip('all','All dates') +
+        '<span style="width:10px;"></span>' + mchip('all','All methods') + mchip('cash','Cash') + mchip('card','Card') + mchip('eft','EFT') + mchip('alloc','Overpayment') +
+        '<label class="qdate-f" style="margin-left:auto;"><input type="checkbox" id="rpVoided"'+(STATE.rpVoided?' checked':'')+'> Show voided</label>' +
+      '</div></div>' +
+      '<div class="hint" style="margin:0 0 8px;"><strong>'+all.length+'</strong> receipt'+(all.length===1?'':'s')+' found &middot; total '+money(tot)+(STATE.rpVoided?' (voided not counted)':'')+(all.length>list.length?' &middot; showing the newest '+list.length:'')+'</div>' +
+      '<div class="panel"><div class="tbl-wrap"><table class="rp-table"><thead><tr><th>Date</th><th>Receipt</th><th>Customer</th><th>Invoice / job</th><th>Method</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="8" class="empty-note">No receipts match'+(STATE.rpQuery?' “'+escapeHtml(STATE.rpQuery)+'”':'')+(STATE.rpFrom||STATE.rpTo?' in these dates':'')+'.</td></tr>') +
+      '</tbody></table></div>' +
+      (all.length>list.length ? '<div style="margin-top:10px;"><button class="btn btn-sm" data-action="rp-more">Show more</button></div>' : '') +
+      '</div>' +
+      '<div class="hint" style="margin-top:8px;">The reprint is the same receipt the customer received, with the balance as it is now. Voided receipts print marked “VOID”. WhatsApp puts the PDF in the job’s customer chat for you to check and send.</div>';
+  }
   function canSeeSalesReports(){ return isOwnerRole() || currentRole()==='designer'; }
   function reportSwitcher(){
     var views = [{k:'commission', l:'Commission'}];
     if(canCashup()) views.push({k:'cashup', l:'Daily cash-up'});
     if(canSeeSalesReports()){ views.push({k:'age', l:'Age analysis'}); views.push({k:'quotes', l:'Quote success'}); views.push({k:'profiles', l:'Customer profiles'}); }
+    if(canReprint()) views.push({k:'reprint', l:'Reprint receipt'});
     if(views.length < 2) return '';
     var v = views.some(function(x){ return x.k===STATE.reportView; }) ? STATE.reportView : 'commission';
     return '<div class="filterbar" style="margin:-6px 0 14px;">' + views.map(function(x){
