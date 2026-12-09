@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-09.68';
+import './platform.js?v=2026-12-09.69';
 
 (function(){
   "use strict";
@@ -572,6 +572,8 @@ import './platform.js?v=2026-12-09.68';
   }
 
   function deleteOrder(id){
+    var dO = STATE.orders.find(function(x){ return x.id===id; });
+    if(dO && hasInvoiceDoc(dO)){ toast('Job has issued invoice '+dO.invoiceNumber+' — it can\u2019t be deleted. Issue a credit note instead.'); return; }
     if(STATE.isLive && STATE.db){
       STATE.db.collection('orders').doc(id).delete().catch(function(){ toast('Could not delete — try again'); });
     }
@@ -2000,7 +2002,7 @@ import './platform.js?v=2026-12-09.68';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.68</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.69</span></div>' +
       '</div>'
     );
   }
@@ -4161,7 +4163,7 @@ import './platform.js?v=2026-12-09.68';
           (isTechnician() ? '' : '<label style="display:flex; align-items:center; gap:8px; margin:4px 0 6px; cursor:pointer;"><input type="checkbox" id="ofInvoiced" '+(o.invoiced?'checked':'')+(hasInvoiceDoc(o)?' disabled':'')+' style="width:auto;"> Marked as invoiced</label>') +
           (isTechnician() ? '' : renderChatSection(o)) +
           '<div class="modal-foot">' +
-            (isTechnician() ? '' : '<button class="btn btn-danger" data-action="delete-order" data-id="'+o.id+'">Delete</button>') +
+            (isTechnician() || hasInvoiceDoc(o) ? '' : '<button class="btn btn-danger" data-action="delete-order" data-id="'+o.id+'">Delete</button>') +
             '<span style="flex:1"></span>' +
             '<button class="btn btn-ghost" data-action="close-order">Cancel</button>' +
             '<button class="btn btn-primary" data-action="save-order" data-id="'+o.id+'">Save changes</button>' +
