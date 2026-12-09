@@ -67,6 +67,13 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
       const e = new Error(X.xeroErrorText(json, res.status));
       e.status = res.status;
       e.kind = res.status === 429 ? 'rate' : (res.status >= 500 ? 'retry' : (res.status === 401 || res.status === 403 ? 'auth' : 'invalid'));
+      // A permission the app was never given (e.g. bank transactions for overpayments): only this kind of
+      // record fails, so the rest of the sync carries on. Fixed by reconnecting Xero once.
+      const wa = String((res.headers && res.headers.get && res.headers.get('www-authenticate')) || '');
+      if (res.status === 403 || /insuff?icie?nt_scope/i.test(wa) || /AuthorizationUnsuccessful/i.test(e.message)) {
+        e.kind = 'scope';
+        e.message = 'Xero has not given the app permission for this yet (' + (path.split(/[/?]/)[1] || 'records') + ') — in Settings → Xero press "Reconnect Xero", approve, then Retry';
+      }
       throw e;
     }
   }

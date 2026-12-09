@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-09.70';
+import './platform.js?v=2026-12-09.71';
 
 (function(){
   "use strict";
@@ -2002,7 +2002,7 @@ import './platform.js?v=2026-12-09.70';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.70</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.71</span></div>' +
       '</div>'
     );
   }
@@ -9277,7 +9277,7 @@ import './platform.js?v=2026-12-09.70';
         '<div class="xero-sync-box"><div><strong>Sync now</strong><div class="hint" style="margin:2px 0 0;">Reads payments, contacts and invoice changes from Xero, sends everything the app has not sent yet, and corrects rounding differences on unpaid invoices. It also runs by itself every 15 minutes.</div></div>' +
           '<button class="btn btn-primary" data-action="xero-sync"'+(busy?' disabled':'')+'>'+(busy==='syncNow'?'Syncing with Xero… (up to a minute)':'Sync now')+'</button></div>' +
         xeroLastSyncHtml(x.lastManualSync) +
-        '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn btn-ghost btn-sm" data-action="xero-disconnect"'+(busy?' disabled':'')+'>Disconnect</button></div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;"><button class="btn btn-sm" data-action="xero-connect"'+(busy?' disabled':'')+' title="Signs in to Xero again to give the app any new permissions it needs. Settings and sync history are kept.">'+(busy==='connect'?'Opening Xero…':'Reconnect Xero')+'</button><button class="btn btn-ghost btn-sm" data-action="xero-disconnect"'+(busy?' disabled':'')+'>Disconnect</button></div>' +
         (iss.error.length ? '<div class="section-label" style="margin-top:12px; color:var(--critical);">'+iss.error.length+' not accepted by Xero</div><div class="tbl-wrap"><table><tbody>'+errRows+'</tbody></table></div>'+(iss.error.length>25?'<div class="hint">Showing the first 25.</div>':'') +
           '<div class="hint">Fix the cause (in the app, or in Xero — e.g. approve a draft invoice), then press Retry.</div>' : '<div class="hint" style="margin-top:8px;">No errors.</div>') +
         (iss.locked.length ? '<div class="section-label" style="margin-top:12px;">'+iss.locked.length+' paid in Xero — change not sent</div>' +

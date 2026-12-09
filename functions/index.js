@@ -298,7 +298,7 @@ const crypto = require('crypto');
 
 const XERO_CLIENT_ID = defineString('XERO_CLIENT_ID', { default: '' });
 const XERO_CLIENT_SECRET = defineSecret('XERO_CLIENT_SECRET');
-const XERO_SCOPES = defineString('XERO_SCOPES', { default: 'openid profile email offline_access accounting.contacts accounting.invoices accounting.payments accounting.settings.read' });
+const XERO_SCOPES = defineString('XERO_SCOPES', { default: 'openid profile email offline_access accounting.contacts accounting.invoices accounting.payments accounting.banktransactions accounting.settings.read' });
 const XERO_REDIRECT = defineString('XERO_REDIRECT_URI', { default: '' });
 // Firestore triggers must run in the database's region. Change in functions/.env if deploy says so.
 const TRIGGER_REGION = process.env.XERO_TRIGGER_REGION || 'europe-west1';
@@ -308,7 +308,9 @@ const xsync = makeSync({
   db, admin, logger,
   clientId: () => XERO_CLIENT_ID.value(),
   clientSecret: () => XERO_CLIENT_SECRET.value(),
-  scopes: () => XERO_SCOPES.value(),
+  // Overpayments are Xero bank transactions: make sure that permission is always asked for,
+  // even when an older XERO_SCOPES value is saved in functions/.env.
+  scopes: () => { const v = XERO_SCOPES.value(); return /accounting\.(banktransactions|transactions)\b/.test(v) ? v : (v + ' accounting.banktransactions').trim(); },
 });
 function xeroRedirectUri() {
   return XERO_REDIRECT.value() || `https://europe-west1-${process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT}.cloudfunctions.net/xeroCallback`;

@@ -4,6 +4,9 @@
 .env
 .env.*
 .runtimeconfig.json
+CLOUDINARY*
+*secret*.txt
+functions/*.txt
 
 # Firebase / Node
 .firebase/
