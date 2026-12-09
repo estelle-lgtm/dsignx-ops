@@ -74,11 +74,23 @@ service cloud.firestore {
             || !('createdById' in resource.data));
     }
 
+    function invoiceIssued() {
+      return resource.data.get('invoiceNumber', '') != ''
+        && resource.data.get('invoiceGeneratedAt', '') != ''
+        && resource.data.get('invoiceLineItems', []).size() > 0;
+    }
+    function invoiceChanged() {
+      return invoiceIssued() && request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'invoiceNumber', 'invoiceGeneratedAt', 'invoiceLineItems', 'invoiceVatEnabled',
+        'invoiceDueDays', 'invoiceTerms', 'invoiced']);
+    }
+
     match /orders/{id} {
       allow read: if isTeam();
       allow create, delete: if isStaff();
       // Only the owner changes a job's order date once it is set (a quote converted to a job gets it once).
-      allow update: if (isStaff()
+      // Once a job's invoice is issued (number + date + lines), nobody can change it from the app — corrections go through credit notes.
+      allow update: if !invoiceChanged() && ((isStaff()
           && (isOwner() || !('orderDate' in request.resource.data.diff(resource.data).affectedKeys()) || !('orderDate' in resource.data)))
         || (role() == 'technician'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -90,7 +102,7 @@ service cloud.firestore {
             // Technicians never mark a job Invoiced; an invoiced job may only move on to Ready or Collected.
             && (!('status' in request.resource.data.diff(resource.data).affectedKeys())
                 || (request.resource.data.status != 'invoiced'
-                    && (resource.data.status != 'invoiced' || request.resource.data.status in ['ready', 'collected']))));
+                    && (resource.data.status != 'invoiced' || request.resource.data.status in ['ready', 'collected'])))));
     }
 
     match /wa_handled/{id} {

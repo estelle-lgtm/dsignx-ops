@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-08.66';
+import './platform.js?v=2026-12-09.68';
 
 (function(){
   "use strict";
@@ -1173,6 +1173,7 @@ import './platform.js?v=2026-12-08.66';
     if(!mode) mode = 'save';
     var o = STATE.orders.find(function(x){ return x.id===orderId; });
     if(!o || !STATE.invoiceDraft) return;
+    if(hasInvoiceDoc(o)){ toast('Invoice '+o.invoiceNumber+' has been issued and can\u2019t be changed — issue a credit note to correct it'); return; }
     var draft = STATE.invoiceDraft;
     var vatEnabled = !!draft.vatEnabled && isVatVendor();
     var totals = invoiceTotals(draft);
@@ -1999,7 +2000,7 @@ import './platform.js?v=2026-12-08.66';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-08.66</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.68</span></div>' +
       '</div>'
     );
   }
@@ -3954,6 +3955,7 @@ import './platform.js?v=2026-12-08.66';
     if(!o || !draft) return '';
     var vendor = isVatVendor();
     var totals = invoiceTotals(draft);
+    if(hasInvoiceDoc(o)) return renderIssuedInvoiceModal(o, draft, totals, vendor);
 
     var rows = draft.items.map(function(li, i){
       return (
@@ -4000,6 +4002,39 @@ import './platform.js?v=2026-12-08.66';
             '<button class="btn" data-action="invoice-save" data-id="'+o.id+'">Save</button>' +
             '<button class="btn" data-action="invoice-save-download" data-id="'+o.id+'">Save &amp; download PDF</button>' +
             (waPhone(o.phone) ? '<button class="btn btn-primary" data-action="invoice-save-whatsapp" data-id="'+o.id+'">Save &amp; send via WhatsApp</button>' : '') +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  // An issued invoice is read-only: view, download or resend only. Corrections go through a credit note.
+  function renderIssuedInvoiceModal(o, draft, totals, vendor){
+    var rows = draft.items.map(function(li){
+      var d = lineDiscPct(li);
+      return '<tr><td>'+escapeHtml(li.description||'')+(li.note?'<div class="hint" style="margin:2px 0 0;">'+escapeHtml(li.note)+'</div>':'')+'</td>' +
+        '<td class="num">'+escapeHtml(String(li.qty))+'</td><td class="num">'+money(Number(li.unitPrice)||0)+'</td>' +
+        '<td class="num">'+(d?escapeHtml(String(d))+'%':'')+'</td><td class="num" style="white-space:nowrap;">'+money(lineNet(li))+'</td></tr>';
+    }).join('');
+    var dueDate = addDays(o.invoiceGeneratedAt || todayIso(), Number(o.invoiceDueDays)||7);
+    return (
+      '<div class="overlay" data-action="close-modal-bg">' +
+        '<div class="modal" role="dialog" aria-modal="true" aria-label="Invoice" style="max-width:680px;">' +
+          '<div class="modal-head"><div><div class="jobno mono">'+escapeHtml(o.invoiceNumber)+'</div><h2>'+(vendor?'Tax invoice':'Invoice')+' for '+escapeHtml(o.customerName)+'</h2></div><button class="modal-close" data-action="close-invoice-modal" aria-label="Close">&times;</button></div>' +
+          '<div class="invoice-locked-note">&#128274; Issued '+fullDate(o.invoiceGeneratedAt)+' — this invoice can no longer be changed. To correct it, issue a credit note and, if needed, invoice the correct amount on a new job.</div>' +
+          '<div class="tbl-wrap"><table><thead><tr><th>Description</th><th>Qty</th><th>Unit price</th><th>Disc %</th><th>Line total</th></tr></thead><tbody>'+rows+'</tbody></table></div>' +
+          '<div class="kv" style="justify-content:flex-end; margin-left:auto; max-width:260px; margin:12px 0 16px auto;">' +
+            '<dt>Subtotal</dt><dd class="num">'+money(totals.subtotal)+'</dd>' +
+            (vendor && draft.vatEnabled ? '<dt>VAT ('+(STATE.config.vatRate||15)+'%)</dt><dd class="num">'+money(totals.vat)+'</dd>' : '') +
+            '<dt style="font-weight:700; color:var(--ink);">Total</dt><dd class="num" style="font-weight:700;">'+money(totals.total)+'</dd>' +
+            '<dt>Due date</dt><dd>'+fullDate(dueDate)+'</dd>' +
+          '</div>' +
+          (draft.terms ? '<div class="field"><label>Terms &amp; notes</label><div class="hint" style="white-space:pre-wrap; margin:0;">'+escapeHtml(draft.terms)+'</div></div>' : '') +
+          '<div class="modal-foot">' +
+            '<button class="btn btn-ghost" data-action="close-invoice-modal">Close</button>' +
+            (canIssueCredit(o) ? '<button class="btn" data-action="invoice-credit" data-id="'+o.id+'">Issue credit note</button>' : '') +
+            '<button class="btn" data-action="invoice-download" data-id="'+o.id+'">Download PDF</button>' +
+            (waPhone(o.phone) ? '<button class="btn btn-primary" data-action="invoice-resend-whatsapp" data-id="'+o.id+'">Send via WhatsApp</button>' : '') +
           '</div>' +
         '</div>' +
       '</div>'
@@ -4104,8 +4139,8 @@ import './platform.js?v=2026-12-08.66';
           assigneeSelects(o) +
           (isTechnician() ? '' : (
           '<div class="field-row">' +
-            '<div class="field"><label for="ofQuote">Quote amount ('+escapeHtml(STATE.config.currency||'ZAR')+')</label><input type="number" id="ofQuote" step="0.01" value="'+(o.quoteAmount!==null&&o.quoteAmount!==undefined?o.quoteAmount:'')+'"></div>' +
-            '<div class="field"><label for="ofInvNo">Invoice number</label><input type="text" id="ofInvNo" value="'+escapeHtml(o.invoiceNumber||'')+'" placeholder="'+jobNo(o.id)+'"></div>' +
+            '<div class="field"><label for="ofQuote">Quote amount ('+escapeHtml(STATE.config.currency||'ZAR')+')</label><input type="number" id="ofQuote" step="0.01" value="'+(o.quoteAmount!==null&&o.quoteAmount!==undefined?o.quoteAmount:'')+'"'+(hasInvoiceDoc(o)?' disabled title="Set by the issued invoice"':'')+'></div>' +
+            '<div class="field"><label for="ofInvNo">Invoice number</label><input type="text" id="ofInvNo" value="'+escapeHtml(o.invoiceNumber||'')+'" placeholder="'+jobNo(o.id)+'"'+(hasInvoiceDoc(o)?' disabled title="Issued invoices can\u2019t be renumbered"':'')+'></div>' +
           '</div>' +
           '<div class="field" style="display:flex; align-items:center; justify-content:space-between; background:var(--surface-2); border-radius:var(--radius-s); padding:10px 12px;">' +
             '<span style="font-size:12.5px; color:var(--ink-soft);">'+(o.quoteNumber ? ('Quotation '+escapeHtml(o.quoteNumber)+' &middot; '+(o.lineItems?o.lineItems.length:0)+' line item'+((o.lineItems&&o.lineItems.length===1)?'':'s')) : 'No quotation document yet')+'</span>' +
@@ -4113,7 +4148,7 @@ import './platform.js?v=2026-12-08.66';
           '</div>' +
           '<div class="field" style="display:flex; align-items:center; justify-content:space-between; background:var(--surface-2); border-radius:var(--radius-s); padding:10px 12px;">' +
             '<span style="font-size:12.5px; color:var(--ink-soft);">'+(o.invoiceNumber && o.invoiceGeneratedAt ? ((isVatVendor()?'Tax invoice ':'Invoice ')+escapeHtml(o.invoiceNumber)+' &middot; '+(o.invoiceLineItems?o.invoiceLineItems.length:0)+' line item'+((o.invoiceLineItems&&o.invoiceLineItems.length===1)?'':'s')) : 'No invoice document yet')+'</span>' +
-            '<button class="btn btn-sm" data-action="open-invoice" data-id="'+o.id+'">'+(o.invoiceNumber && o.invoiceGeneratedAt?'Edit invoice':'Generate tax invoice')+'</button>' +
+            '<button class="btn btn-sm" data-action="open-invoice" data-id="'+o.id+'">'+(hasInvoiceDoc(o)?'View invoice':'Generate tax invoice')+'</button>' +
           '</div>'
           )) +
           (isTechnician() ? '' : renderPaymentsSection(o)) +
@@ -4123,7 +4158,7 @@ import './platform.js?v=2026-12-08.66';
             '<div class="field"><label>Artwork / proof attachments</label><div class="attach-grid">'+attach+'<label class="attach-file" style="cursor:pointer;">+ Add<input type="file" id="ofAttach" accept="image/*,application/pdf" style="display:none"></label></div></div>'
             : (attach ? '<div class="field"><label>Artwork / proof attachments</label><div class="attach-grid">'+attach+'</div></div>' : '')
           ) +
-          (isTechnician() ? '' : '<label style="display:flex; align-items:center; gap:8px; margin:4px 0 6px; cursor:pointer;"><input type="checkbox" id="ofInvoiced" '+(o.invoiced?'checked':'')+' style="width:auto;"> Marked as invoiced</label>') +
+          (isTechnician() ? '' : '<label style="display:flex; align-items:center; gap:8px; margin:4px 0 6px; cursor:pointer;"><input type="checkbox" id="ofInvoiced" '+(o.invoiced?'checked':'')+(hasInvoiceDoc(o)?' disabled':'')+' style="width:auto;"> Marked as invoiced</label>') +
           (isTechnician() ? '' : renderChatSection(o)) +
           '<div class="modal-foot">' +
             (isTechnician() ? '' : '<button class="btn btn-danger" data-action="delete-order" data-id="'+o.id+'">Delete</button>') +
@@ -4532,6 +4567,14 @@ import './platform.js?v=2026-12-08.66';
       else if(action==='invoice-add-line'){ addInvoiceLine(); }
       else if(action==='invoice-remove-line'){ removeInvoiceLine(Number(el.getAttribute('data-i'))); }
       else if(action==='invoice-save'){ saveInvoiceDraft(el.getAttribute('data-id'), 'save'); }
+      else if(action==='invoice-credit'){ var cid = el.getAttribute('data-id'); STATE.invoiceModalOrderId = null; STATE.invoiceDraft = null; openCreditForm(cid); }
+      else if(action==='invoice-download' || action==='invoice-resend-whatsapp'){
+        var io = STATE.orders.find(function(x){ return x.id===el.getAttribute('data-id'); });
+        if(io && hasInvoiceDoc(io)){
+          if(action==='invoice-download'){ generateInvoicePdf(io); }
+          else { var ib = buildInvoicePdfBlob(io); closeInvoiceModal(); openInvoiceWhatsappHandoff(io, ib); }
+        }
+      }
       else if(action==='invoice-save-download'){ saveInvoiceDraft(el.getAttribute('data-id'), 'download'); }
       else if(action==='invoice-save-whatsapp'){ saveInvoiceDraft(el.getAttribute('data-id'), 'whatsapp'); }
       else if(action==='save-invoice-defaults'){
@@ -4834,7 +4877,10 @@ import './platform.js?v=2026-12-08.66';
     if(odEl && isOwnerRole() && odEl.value){ var curO = STATE.orders.find(function(x){ return x.id===id; }); if(!curO || odEl.value!==orderDateOf(curO) || !curO.orderDate) patch.orderDate = odEl.value; }
     var poEl = document.getElementById('ofPo');
     if(poEl && !isTechnician()) patch.poNumber = poEl.value.trim();
-    if(!isTechnician() && document.getElementById('ofQuote')){
+    var lockedInv = STATE.orders.find(function(x){ return x.id===id; });
+    if(!isTechnician() && document.getElementById('ofQuote') && lockedInv && hasInvoiceDoc(lockedInv)){
+      // Issued invoice: number, amount and invoiced flag stay as issued.
+    } else if(!isTechnician() && document.getElementById('ofQuote')){
       patch.invoiceNumber = document.getElementById('ofInvNo').value.trim();
       patch.invoiced = document.getElementById('ofInvoiced').checked;
       var qv = document.getElementById('ofQuote').value;
@@ -9116,11 +9162,12 @@ import './platform.js?v=2026-12-08.66';
   ];
   function xeroColl(coll){ return coll==='customers' ? STATE.customers : coll==='orders' ? STATE.orders : coll==='creditNotes' ? (STATE.creditNotes||[]) : STATE.receipts; }
   function xeroIssues(){
-    var out = {error:[], retry:0, pending:0, waiting:0};
+    var out = {error:[], locked:[], retry:0, pending:0, waiting:0};
     XERO_KINDS.forEach(function(k){
       (xeroColl(k.coll)||[]).forEach(function(d){
         var s = d[k.key]; if(!s || !s.status) return;
         if(s.status==='error') out.error.push({k:k, d:d, s:s});
+        else if(s.status==='locked') out.locked.push({k:k, d:d, s:s});
         else if(s.status==='retry') out.retry++;
         else if(s.status==='pending') out.pending++;
         else if(s.status==='waiting') out.waiting++;
@@ -9174,6 +9221,7 @@ import './platform.js?v=2026-12-08.66';
     var bits = [];
     bits.push((p.payments||0)+' payment'+(p.payments===1?'':'s')+' and '+((p.contacts||0)+(p.newCustomers||0))+' contact change'+(((p.contacts||0)+(p.newCustomers||0))===1?'':'s')+' read from Xero');
     bits.push((w.pushed||0)+' record'+(w.pushed===1?'':'s')+' sent to Xero'+(w.failed?' ('+w.failed+' not accepted)':''));
+    if(r.cleared) bits.push(r.cleared+' earlier Xero refusal'+(r.cleared===1?'':'s')+' on paid invoices cleared up');
     if(rd.checked!=null) bits.push(rd.fixed ? rd.fixed+' invoice'+(rd.fixed===1?'':'s')+' corrected for rounding' : 'no rounding differences on unpaid invoices');
     if(rd.locked) bits.push(rd.locked+' paid invoice'+(rd.locked===1?' has':'s have')+' a rounding difference Xero won’t let us change');
     var left = (l.pending||0) ? '<strong>'+l.pending+'</strong> still waiting — '+((w.more||rd.more) ? 'press Sync now again, or ' : '')+'they go with the automatic sync' : 'Nothing waiting';
@@ -9230,6 +9278,11 @@ import './platform.js?v=2026-12-08.66';
         '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn btn-ghost btn-sm" data-action="xero-disconnect"'+(busy?' disabled':'')+'>Disconnect</button></div>' +
         (iss.error.length ? '<div class="section-label" style="margin-top:12px; color:var(--critical);">'+iss.error.length+' not accepted by Xero</div><div class="tbl-wrap"><table><tbody>'+errRows+'</tbody></table></div>'+(iss.error.length>25?'<div class="hint">Showing the first 25.</div>':'') +
           '<div class="hint">Fix the cause (in the app, or in Xero — e.g. approve a draft invoice), then press Retry.</div>' : '<div class="hint" style="margin-top:8px;">No errors.</div>') +
+        (iss.locked.length ? '<div class="section-label" style="margin-top:12px;">'+iss.locked.length+' paid in Xero — change not sent</div>' +
+          '<div class="hint" style="margin:0 0 6px;">These were changed in the app after a payment or credit note was recorded on them in Xero. Xero locks a paid invoice, so the app can’t change it there. To make them agree: correct it in the app (or issue a credit note for the difference), or in Xero remove the payment, then press Retry so the app sends its version, and record the payment again.</div>' +
+          '<div class="tbl-wrap"><table><tbody>'+iss.locked.slice(0,25).map(function(it){
+            return '<tr><td>'+it.k.label+'</td><td>'+escapeHtml(it.k.name(it.d)||'')+'</td><td>'+escapeHtml(it.s.note||'')+'</td><td style="text-align:right;"><button class="btn btn-ghost btn-sm" data-action="xero-retry" data-coll="'+it.k.coll+'" data-id="'+escapeHtml(it.d.id)+'"'+(busy?' disabled':'')+'>Retry</button></td></tr>';
+          }).join('')+'</tbody></table></div>' : '') +
         renderXeroSkipped() + renderXeroRounding()
       : '') +
     '</div>';
@@ -9301,6 +9354,7 @@ import './platform.js?v=2026-12-08.66';
     var s = o.xeroInv.status;
     if(s==='synced') return '<div class="q-date" title="In Xero'+(o.xeroInvoiceStatus?' ('+escapeHtml(o.xeroInvoiceStatus)+')':'')+'">Xero ✓'+(o.xeroInvoiceStatus==='VOIDED'?' <span style="color:var(--critical);">voided in Xero</span>':(o.xeroInvoiceStatus==='PAID'?' paid':''))+'</div>';
     if(s==='error') return '<div class="q-date" style="color:var(--critical);" title="'+escapeHtml(o.xeroInv.error||'')+'">Xero ⚠ not accepted</div>';
+    if(s==='locked') return '<div class="q-date" style="color:#A0691F;" title="'+escapeHtml(o.xeroInv.note||'')+'">Xero: paid there — change not sent</div>';
     return '<div class="q-date">Xero: sending…</div>';
   }
 

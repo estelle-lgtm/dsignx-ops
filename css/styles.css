@@ -824,3 +824,5 @@ img{max-width:100%}
 .xero-sync-box > div{flex:1; min-width:240px;}
 .xero-last{border-left:3px solid #B3607E; padding:4px 0 4px 12px; margin:6px 0;}
 .xero-last ul{margin:4px 0; padding-left:18px; font-size:13px;}
+
+.invoice-locked-note{background:var(--surface-2);border-left:3px solid var(--amber,#c98a00);border-radius:var(--radius-s);padding:10px 12px;font-size:13px;color:var(--ink-soft);margin:0 0 12px;}
