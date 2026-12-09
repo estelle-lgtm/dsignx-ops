@@ -363,7 +363,7 @@ exports.xeroAdmin = onCall(xeroOpts, async (req) => {
   try {
     if (action === 'accounts') return { accounts: await xsync.accounts() };
     if (action === 'link') { const r = await xsync.linkExisting(); const sw = await xsync.sweep(20); return Object.assign({}, r, { sweep: sw }); }
-    if (action === 'syncNow') { const p = await xsync.pull(); const sw = await xsync.sweep(30); return { pull: p, sweep: sw }; }
+    if (action === 'syncNow') return xsync.syncAll();
     if (action === 'retry') {
       const kind = String(req.data.kind || ''), id = String(req.data.id || '');
       if (!['customers', 'orders', 'creditNotes', 'receipts'].includes(kind) || !/^[\w-]{1,80}$/.test(id)) throw new HttpsError('invalid-argument', 'Bad record');

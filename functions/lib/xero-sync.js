@@ -167,7 +167,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
         if (ex) id = ex.InvoiceID;
       }
       const body = id ? Object.assign({ InvoiceID: id }, payload) : payload;
-      const r = await api('POST', '/Invoices', { Invoices: [body] }, { idem: id ? null : 'inv-' + ref.id + '-' + hash });
+      const r = await api('POST', '/Invoices?unitdp=4', { Invoices: [body] }, { idem: id ? null : 'inv-' + ref.id + '-' + hash });
       const inv = (r.Invoices || [])[0] || {};
       if (!id) created = true;
       id = inv.InvoiceID || id;
@@ -204,10 +204,10 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
       }
       const body = id ? Object.assign({ QuoteID: id }, payload) : payload;
       let r;
-      try { r = await api('POST', '/Quotes', { Quotes: [body] }); }
+      try { r = await api('POST', '/Quotes?unitdp=4', { Quotes: [body] }); }
       catch (e) {
         // Xero only allows some status changes (e.g. not back from ACCEPTED); keep the content in step anyway.
-        if (id && e.kind === 'invalid') { const b2 = Object.assign({}, body); delete b2.Status; r = await api('POST', '/Quotes', { Quotes: [b2] }); } else throw e;
+        if (id && e.kind === 'invalid') { const b2 = Object.assign({}, body); delete b2.Status; r = await api('POST', '/Quotes?unitdp=4', { Quotes: [b2] }); } else throw e;
       }
       id = ((r.Quotes || [])[0] || {}).QuoteID || id;
       await ref.set(Object.assign({ xeroQuoteId: id }, stamp('xeroQuote', 'synced', { hash })), { merge: true });
@@ -235,7 +235,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
         if (ex) id = ex.CreditNoteID;
       }
       const body = id ? Object.assign({ CreditNoteID: id }, payload) : payload;
-      const r = await api('POST', '/CreditNotes', { CreditNotes: [body] });
+      const r = await api('POST', '/CreditNotes?unitdp=4', { CreditNotes: [body] });
       const cn = (r.CreditNotes || [])[0] || {};
       const isNew = !c.xeroCreditNoteId;
       id = cn.CreditNoteID || id;
@@ -440,7 +440,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
   }
 
   /* ---------------- sweep: push pending / retry, a few at a time ---------------- */
-  async function sweep(limit) {
+  async function sweep(limit, untilMs) {
     const conn = await connection();
     if (!conn || !conn.refreshToken || !conn.linkedAt) return { pushed: 0 };
     limit = limit || 25;
@@ -452,6 +452,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
       if (pushed + failed >= limit) break;
       const snap = await db.collection(coll).where(field, 'in', ['pending', 'retry']).limit(limit - pushed - failed).get();
       for (const d of snap.docs) {
+        if (untilMs && Date.now() > untilMs) return { pushed, failed, more: true };
         try { await pushOne(coll, d.id); pushed++; }
         catch (e) { failed++; if (e.kind === 'rate' || e.kind === 'auth' || e.kind === 'notconnected') return { pushed, failed, stopped: e.message }; }
       }
@@ -585,7 +586,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     const u = (await db.doc('xero/usage').get()).data() || {};
     if (!c || !c.refreshToken) return { connected: false };
     return { connected: true, tenantName: c.tenantName || '', connectedAt: c.connectedAt || '', linkedAt: c.linkedAt || '', lastPullAt: c.lastPullAt || '', lastPullResult: c.lastPullResult || null,
-      linkResult: c.linkResult || null, callsToday: u.day === new Date().toISOString().slice(0, 10) ? (u.calls || 0) : 0 };
+      linkResult: c.linkResult || null, lastManualSync: c.lastManualSync || null, callsToday: u.day === new Date().toISOString().slice(0, 10) ? (u.calls || 0) : 0 };
   }
 
 
@@ -657,7 +658,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
 
 
   /* ---------------- VAT rounding: make Xero's invoice totals equal the app's ---------------- */
-  async function fixRounding() {
+  async function fixRounding(maxFix, untilMs) {
     const conn = await connection();
     if (!conn || !conn.refreshToken || !conn.linkedAt) return { checked: 0, fixed: [], locked: [] };
     const cfg = await cfgOf(); const ctx = await meta(cfg);
@@ -674,9 +675,11 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
         out.checked++;
         const appTotal = X.docTotal(o.invoiceLineItems, !!o.invoiceVatEnabled && vendor, rate);
         const diff = X.round2(Number(x.Total) - appTotal);
-        if (!diff || Math.abs(diff) > 0.1) continue; // only cent rounding, never real differences
+        // rounding only (unit prices cut to 2 decimals, VAT per line) — never a real change to the invoice
+        if (!diff || Math.abs(diff) > Math.max(5, appTotal * 0.02)) continue;
         const row = { number: o.invoiceNumber, customer: o.customerName || '', app: appTotal, xero: Number(x.Total) };
         if (Number(x.AmountPaid) || Number(x.AmountCredited) || x.Status === 'PAID') { out.locked.push(row); continue; }
+        if ((maxFix && out.fixed.length >= maxFix) || (untilMs && Date.now() > untilMs)) { out.more = (out.more || 0) + 1; continue; }
         try { await pushInvoice(d.ref, o, cfg, ctx, true); out.fixed.push(row); }
         catch (e) { row.error = e.message; out.failed.push(row); if (e.kind === 'rate') break; }
       }
@@ -684,7 +687,35 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     return out;
   }
 
-  return { api, pushOne, sweep, pull, fixRounding, skippedReceipts, sendSkipped, linkExisting, authUrl, finishConnect, disconnect, accounts, status, connection };
+
+  /* ---------------- manual "Sync now" from Settings ---------------- */
+  // Reads what changed in Xero, sends what the app has not sent yet (for up to about 40 seconds, so the
+  // screen gets an answer), corrects rounding differences on unpaid invoices, and reports what is left.
+  async function waitingCounts() {
+    const out = {};
+    const jobs = [['customers', 'xero.status'], ['orders', 'xeroQuote.status'], ['orders', 'xeroInv.status'], ['creditNotes', 'xero.status'], ['receipts', 'xero.status']];
+    let pending = 0, errors = 0;
+    for (const [coll, field] of jobs) {
+      const p = await db.collection(coll).where(field, 'in', ['pending', 'retry']).get();
+      const e = await db.collection(coll).where(field, '==', 'error').get();
+      pending += p.docs.length; errors += e.docs.length;
+    }
+    out.pending = pending; out.errors = errors;
+    return out;
+  }
+  async function syncAll() {
+    const started = Date.now();
+    const res = {};
+    try { res.pull = await pull(); } catch (e) { res.pullError = e.message; if (e.kind === 'auth' || e.kind === 'notconnected') throw e; }
+    try { res.sweep = await sweep(500, started + 30000); } catch (e) { res.sweepError = e.message; }
+    try { const fr = await fixRounding(12, started + 50000); res.rounding = { checked: fr.checked, fixed: fr.fixed.length, locked: fr.locked.length, failed: fr.failed.length, more: fr.more || 0 }; } catch (e) { res.roundingError = e.message; }
+    try { res.left = await waitingCounts(); } catch (e) { /* counts are only for the screen */ }
+    res.seconds = Math.round((Date.now() - started) / 1000);
+    await connRef.set({ lastManualSync: { at: new Date().toISOString(), result: res } }, { merge: true });
+    return res;
+  }
+
+  return { api, pushOne, sweep, pull, syncAll, fixRounding, skippedReceipts, sendSkipped, linkExisting, authUrl, finishConnect, disconnect, accounts, status, connection };
 }
 
 module.exports = { makeSync };

@@ -88,3 +88,35 @@ test('VAT per line adds up to the app total (no cent differences)', () => {
   const p2 = X.invoicePayload({ invoiceNumber: 'I2', invoiceGeneratedAt: '2026-11-25', invoiceVatEnabled: false, invoiceLineItems: a }, cfg, { contactId: 'C', vatRate: 15 });
   assert.ok(p2.LineItems.every((l) => l.TaxAmount === undefined));
 });
+
+test('unit prices reach Xero so its line totals equal the app', () => {
+  const r2 = (n) => Math.round(n * 100) / 100;
+  // INV0331: 90 × R1.50 incl. VAT → app 117.39; Xero with 2 decimals made it 117.00
+  const a = { qty: 90, unitPrice: 1.5 / 1.15 };
+  assert.strictEqual(X.lineNet(a), 117.39);
+  const u = X.unitFor(a); assert.strictEqual(r2(90 * u), 117.39);
+  // 1000 stickers at R1.20 incl.: no 4-decimal price fits → the line total is sent instead
+  const b = { qty: 1000, unitPrice: 1.2 / 1.15, description: 'Stickers' };
+  assert.strictEqual(X.unitFor(b), null);
+  const cfg = { businessVatNumber: '4', invoiceDueDays: 7 };
+  const p = X.invoicePayload({ invoiceNumber: 'I9', invoiceGeneratedAt: '2026-12-08', invoiceVatEnabled: true, invoiceLineItems: [a, b, { qty: 4, unitPrice: 200 / 1.15, discount: 20 }] }, cfg, { contactId: 'C', vatRate: 15, taxVat: 'OUTPUT', taxNoVat: 'NONE' });
+  assert.strictEqual(p.LineItems[1].LineAmount, X.lineNet(b)); assert.ok(!('UnitAmount' in p.LineItems[1]));
+  assert.strictEqual(p.LineItems[2].DiscountRate, 20);
+  // what Xero would total: each line, plus our TaxAmounts
+  const net = p.LineItems.reduce((s, l) => s + ('LineAmount' in l ? l.LineAmount : r2(l.Quantity * l.UnitAmount * (1 - (l.DiscountRate || 0) / 100))), 0);
+  const tax = p.LineItems.reduce((s, l) => s + l.TaxAmount, 0);
+  assert.strictEqual(r2(r2(net) + r2(tax)), X.docTotal(p.LineItems.map((l, i) => [a, b, { qty: 4, unitPrice: 200 / 1.15, discount: 20 }][i]), true, 15));
+});
+
+test('the fingerprint is the same as before unit-price nudging, so old invoices are not re-sent', () => {
+  const crypto = require('crypto');
+  const cfg = { businessVatNumber: '4', invoiceDueDays: 7 };
+  const li = [{ description: 'Stickers', qty: 1000, unitPrice: 1.2 / 1.15 }, { description: 'Mug', qty: 3, unitPrice: 52.17, discount: 10 }];
+  const p = X.invoicePayload({ invoiceNumber: 'I1', invoiceGeneratedAt: '2026-12-08', invoiceVatEnabled: true, invoiceLineItems: li }, cfg, { contactId: 'C', vatRate: 15, taxVat: 'OUTPUT', taxNoVat: 'NONE' });
+  // the fingerprint the previous version computed for the same invoice
+  const old = JSON.parse(JSON.stringify(p));
+  old.LineItems = li.map((x) => { const o = { Description: x.description, Quantity: x.qty, UnitAmount: Math.round(x.unitPrice * 10000) / 10000, AccountCode: '200', TaxType: 'OUTPUT' }; if (x.discount) o.DiscountRate = x.discount; return o; });
+  const h = (o) => crypto.createHash('sha1').update(JSON.stringify(o)).digest('hex').slice(0, 20);
+  assert.strictEqual(X.docHash(p), h(old));
+  assert.ok(!JSON.stringify(p).includes('_fp'));
+});

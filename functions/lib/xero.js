@@ -23,7 +23,7 @@ function hashOf(obj) { return crypto.createHash('sha1').update(JSON.stringify(ob
 // Fingerprint of a document leaving out the per-line TaxAmount, so documents sent before that was added
 // are not all re-sent (Xero will not change invoices that already have payments).
 function docHash(p) {
-  const c = Object.assign({}, p, { LineItems: (p.LineItems || []).map((l) => { const o = Object.assign({}, l); delete o.TaxAmount; return o; }) });
+  const c = Object.assign({}, p, { LineItems: (p.LineItems || []).map((l) => { const o = Object.assign({}, l._fp || l); delete o.TaxAmount; return o; }) });
   return hashOf(c);
 }
 
@@ -108,20 +108,36 @@ function docTotal(items, vatOn, rate) {
   const sub = round2((items || []).map(lineNet).reduce((a, b) => a + b, 0));
   return round2(sub + (vatOn ? round2(sub * rate / 100) : 0));
 }
+// Xero keeps 4 decimals on unit prices (sent with ?unitdp=4). If the app's price has more decimals,
+// nudge the last decimal so Xero's line total (qty × unit price, less discount) is exactly the app's.
+function unitFor(li) {
+  const q = round4(li.qty), d = discPct(li), target = lineNet(li), u = round4(li.unitPrice);
+  const xl = (unit) => round2(q * unit * (1 - d / 100));
+  if (!q || xl(u) === target) return u;
+  for (let k = 1; k <= 50; k++) {
+    for (const s of [k, -k]) { const c = round4(u + s / 10000); if (xl(c) === target) return c; }
+  }
+  return null; // no 4-decimal price gives the app's line total: send the line total instead
+}
 function lines(items, vatOn, ctx, reps) {
   const trackingOk = ctx.tracking && ctx.tracking.name && reps && (ctx.tracking.options || []).some((o) => o.toLowerCase() === reps.toLowerCase());
   const tax = vatOn ? vatSplit(items, Number(ctx.vatRate) || 15) : null;
   return (items || []).map((li, idx) => {
-    const l = {
-      Description: [str(li.description), str(li.note)].filter(Boolean).join('\n') || '-',
-      Quantity: round4(li.qty),
-      UnitAmount: round4(li.unitPrice),
-      AccountCode: ctx.accountCode || '200',
-      TaxType: vatOn ? ctx.taxVat : ctx.taxNoVat,
-    };
-    if (discPct(li)) l.DiscountRate = round2(discPct(li));
+    const desc = [str(li.description), str(li.note)].filter(Boolean).join('\n') || '-';
+    const tracking = trackingOk ? [{ Name: ctx.tracking.name, Option: (ctx.tracking.options || []).find((o) => o.toLowerCase() === reps.toLowerCase()) }] : null;
+    // fingerprint of the line in the app's own figures (unchanged by how amounts are sent to Xero)
+    const fp = { Description: desc, Quantity: round4(li.qty), UnitAmount: round4(li.unitPrice), AccountCode: ctx.accountCode || '200', TaxType: vatOn ? ctx.taxVat : ctx.taxNoVat };
+    if (discPct(li)) fp.DiscountRate = round2(discPct(li));
+    if (tracking) fp.Tracking = tracking;
+    const l = { Description: desc, Quantity: round4(li.qty), UnitAmount: unitFor(li), AccountCode: fp.AccountCode, TaxType: fp.TaxType };
+    if (l.UnitAmount === null) {
+      delete l.UnitAmount;
+      l.LineAmount = lineNet(li); // Xero works out the unit price from it
+      if (discPct(li)) l.Description += '\n(less ' + round2(discPct(li)) + '% discount)';
+    } else if (discPct(li)) l.DiscountRate = round2(discPct(li));
     if (tax) l.TaxAmount = tax[idx];
-    if (trackingOk) l.Tracking = [{ Name: ctx.tracking.name, Option: (ctx.tracking.options || []).find((o) => o.toLowerCase() === reps.toLowerCase()) }];
+    if (tracking) l.Tracking = tracking;
+    Object.defineProperty(l, '_fp', { value: fp, enumerable: false });
     return l;
   });
 }
@@ -256,7 +272,7 @@ function xeroErrorText(json, status) {
 }
 
 module.exports = {
-  round2, hashOf, docHash, vatSplit, docTotal, xeroDate, addDays, hasInvoiceDoc, hasQuoteDoc, lineNet,
+  round2, hashOf, docHash, vatSplit, docTotal, unitFor, xeroDate, addDays, hasInvoiceDoc, hasQuoteDoc, lineNet,
   contactPayload, customerFromContact, invoicePayload, quotePayload, quoteStatus, creditNotePayload,
   paymentAccountFor, paymentPayload, receiptPlan, overpaymentPayload, relevantChange, xeroErrorText, repsOf,
 };

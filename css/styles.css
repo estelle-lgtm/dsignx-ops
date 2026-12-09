@@ -818,3 +818,9 @@ img{max-width:100%}
 .rp-table tr.rp-void td{color:var(--ink-faint, #9a9a90);}
 .rp-actions{white-space:nowrap; text-align:right;}
 .rp-actions .btn{margin-left:4px;}
+
+/* update 66: Xero Sync now */
+.xero-sync-box{display:flex; gap:16px; align-items:center; justify-content:space-between; flex-wrap:wrap; background:rgba(78,9,40,.05); border:1px solid rgba(78,9,40,.2); border-radius:10px; padding:12px 14px; margin:4px 0 8px;}
+.xero-sync-box > div{flex:1; min-width:240px;}
+.xero-last{border-left:3px solid #B3607E; padding:4px 0 4px 12px; margin:6px 0;}
+.xero-last ul{margin:4px 0; padding-left:18px; font-size:13px;}

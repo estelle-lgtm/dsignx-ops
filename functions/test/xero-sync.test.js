@@ -211,4 +211,13 @@ test('money with no invoice goes to Xero as an overpayment and is applied later'
   assert.ok(it && it.ok); assert.strictEqual(it.as, 'overpayment'); assert.strictEqual(it.amount, 50);
   await xs.sendSkipped(['old']); await xs.sweep(10);
   assert.strictEqual(db.S['receipts/old'].xero.status, 'overpayment'); assert.strictEqual(X.overs[db.S['receipts/old'].xeroOverpaymentId].b.LineItems[0].LineAmount, 50);
+
+  // manual Sync now: reads Xero, sends what is waiting, checks rounding, reports what is left
+  db.S['customers/c9'] = { name: 'Brand New Customer', type: 'individual', xero: { status: 'pending' } };
+  const sa = await xs.syncAll();
+  assert.ok(sa.pull && sa.sweep && sa.rounding && sa.left, JSON.stringify(sa));
+  assert.ok(sa.sweep.pushed >= 1);
+  assert.strictEqual(db.S['customers/c9'].xero.status, 'synced');
+  assert.strictEqual(sa.left.pending, 0);
+  assert.ok(db.S['xero/connection'].lastManualSync.at);
 });

@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-03.65';
+import './platform.js?v=2026-12-08.66';
 
 (function(){
   "use strict";
@@ -1999,7 +1999,7 @@ import './platform.js?v=2026-12-03.65';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-03.65</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-08.66</span></div>' +
       '</div>'
     );
   }
@@ -4392,7 +4392,7 @@ import './platform.js?v=2026-12-03.65';
       else if(action==='stmt-send-wa'){ sendSelectedStatements('wa'); }
       else if(action==='xero-connect'){ xeroConnect(); }
       else if(action==='xero-link'){ xeroAction('link', 'Link the app to Xero now? Matching records are linked, and anything Xero does not have yet is sent to Xero over the next while.', function(r){ toast('Linked: '+(r.contacts||0)+' customers, '+(r.invoices||0)+' invoices, '+(r.creditNotes||0)+' credit notes, '+(r.quotes||0)+' quotes · '+(r.toPush||0)+' to send'); }); }
-      else if(action==='xero-sync'){ xeroAction('syncNow', '', function(r){ var p = (r && r.pull) || {}, w = (r && r.sweep) || {}; toast('Xero: '+(p.payments||0)+' payment(s) in, '+(w.pushed||0)+' record(s) sent'+(w.stopped?' — '+w.stopped:'')); }); }
+      else if(action==='xero-sync'){ xeroAction('syncNow', '', function(r){ var w = (r && r.sweep) || {}, rd = (r && r.rounding) || {}, l = (r && r.left) || {}; toast('Xero sync done: '+(w.pushed||0)+' sent'+(rd.fixed?', '+rd.fixed+' rounding fixed':'')+((l.pending||0)?' · '+l.pending+' still waiting':' · all up to date')+(w.stopped?' — '+w.stopped:'')); }); }
       else if(action==='xero-disconnect'){ xeroAction('disconnect', 'Disconnect Xero? Syncing stops until you connect again. Nothing is deleted in Xero or the app.', function(){ STATE.xero = null; STATE.xeroAccounts = null; toast('Xero disconnected'); }); }
       else if(action==='cust-tx-range'){ setCustTxRange(el.getAttribute('data-r')); }
       else if(action==='cust-tx-csv'){ downloadCustTxCsv(); }
@@ -9158,7 +9158,9 @@ import './platform.js?v=2026-12-03.65';
     if(confirmText && !confirm(confirmText)) return;
     STATE.xeroBusy = action; render();
     xeroCall(action).then(function(r){ STATE.xeroBusy = ''; if(done) done(r); xeroLoadStatus(); })
-      .catch(function(e){ STATE.xeroBusy = ''; render(); toast('Xero: '+xeroErr(e)); });
+      .catch(function(e){ STATE.xeroBusy = ''; render();
+        if(/deadline|timeout/i.test(String(e && (e.code||e.message)))){ toast('Xero is still busy — the sync carries on; check back in a minute'); setTimeout(xeroLoadStatus, 30000); return; }
+        toast('Xero: '+xeroErr(e)); });
   }
   function xeroRetry(coll, id){
     STATE.xeroBusy = 'retry'; render();
@@ -9166,6 +9168,22 @@ import './platform.js?v=2026-12-03.65';
       .catch(function(e){ STATE.xeroBusy = ''; render(); toast('Xero: '+xeroErr(e)); });
   }
   function xeroWhen(iso){ if(!iso) return '—'; var d = new Date(iso); if(isNaN(d)) return '—'; return shortDate(localIso(d))+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+  function xeroLastSyncHtml(m){
+    if(!m || !m.result) return '';
+    var r = m.result, p = r.pull || {}, w = r.sweep || {}, rd = r.rounding || {}, l = r.left || {};
+    var bits = [];
+    bits.push((p.payments||0)+' payment'+(p.payments===1?'':'s')+' and '+((p.contacts||0)+(p.newCustomers||0))+' contact change'+(((p.contacts||0)+(p.newCustomers||0))===1?'':'s')+' read from Xero');
+    bits.push((w.pushed||0)+' record'+(w.pushed===1?'':'s')+' sent to Xero'+(w.failed?' ('+w.failed+' not accepted)':''));
+    if(rd.checked!=null) bits.push(rd.fixed ? rd.fixed+' invoice'+(rd.fixed===1?'':'s')+' corrected for rounding' : 'no rounding differences on unpaid invoices');
+    if(rd.locked) bits.push(rd.locked+' paid invoice'+(rd.locked===1?' has':'s have')+' a rounding difference Xero won’t let us change');
+    var left = (l.pending||0) ? '<strong>'+l.pending+'</strong> still waiting — '+((w.more||rd.more) ? 'press Sync now again, or ' : '')+'they go with the automatic sync' : 'Nothing waiting';
+    var errs = (l.errors||0) ? ' &middot; <span style="color:var(--critical);">'+l.errors+' not accepted by Xero (see below)</span>' : '';
+    var fails = [r.pullError, r.sweepError, r.roundingError].filter(Boolean);
+    return '<div class="xero-last"><div class="hint" style="margin:0;">Last sync now: '+xeroWhen(m.at)+(r.seconds!=null?' &middot; '+r.seconds+' s':'')+'</div>' +
+      '<ul>'+bits.map(function(b){ return '<li>'+b+'</li>'; }).join('')+'</ul>' +
+      '<div class="hint" style="margin:0;">'+left+errs+'</div>' +
+      (fails.length ? '<div class="hint" style="margin:4px 0 0; color:var(--critical);">'+escapeHtml(fails.join(' · '))+'</div>' : '') + '</div>';
+  }
   function renderXeroPanel(){
     if(!isOwnerRole()) return '';
     if(!STATE.isLive) return '<div class="panel"><div class="section-label">Xero</div><p class="hint" style="margin:0;">The Xero connection works in the live app only.</p></div>';
@@ -9206,8 +9224,10 @@ import './platform.js?v=2026-12-03.65';
         '<div class="section-label" style="margin-top:10px;">Sync</div>' +
         '<div class="hint" style="margin:0 0 8px;">Last read from Xero: '+xeroWhen(x.lastPullAt)+(lp ? ' &middot; '+[lp.payments?lp.payments+' payment'+(lp.payments===1?'':'s'):'', lp.paymentsRemoved?lp.paymentsRemoved+' removed':'', lp.contacts?lp.contacts+' contact update'+(lp.contacts===1?'':'s'):'', lp.newCustomers?lp.newCustomers+' new customer'+(lp.newCustomers===1?'':'s'):'', lp.invoices?lp.invoices+' invoice status change'+(lp.invoices===1?'':'s'):''].filter(Boolean).join(', ')||'nothing new' : '')+
           ' &middot; Waiting to send: '+(iss.pending+iss.retry)+(iss.waiting?' &middot; '+iss.waiting+' receipt'+(iss.waiting===1?'':'s')+' waiting for an invoice':'')+'</div>' +
-        '<div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn btn-sm" data-action="xero-sync"'+(busy?' disabled':'')+'>'+(busy==='syncNow'?'Syncing…':'Sync now')+'</button>' +
-        '<button class="btn btn-ghost btn-sm" data-action="xero-disconnect"'+(busy?' disabled':'')+'>Disconnect</button></div>' +
+        '<div class="xero-sync-box"><div><strong>Sync now</strong><div class="hint" style="margin:2px 0 0;">Reads payments, contacts and invoice changes from Xero, sends everything the app has not sent yet, and corrects rounding differences on unpaid invoices. It also runs by itself every 15 minutes.</div></div>' +
+          '<button class="btn btn-primary" data-action="xero-sync"'+(busy?' disabled':'')+'>'+(busy==='syncNow'?'Syncing with Xero… (up to a minute)':'Sync now')+'</button></div>' +
+        xeroLastSyncHtml(x.lastManualSync) +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn btn-ghost btn-sm" data-action="xero-disconnect"'+(busy?' disabled':'')+'>Disconnect</button></div>' +
         (iss.error.length ? '<div class="section-label" style="margin-top:12px; color:var(--critical);">'+iss.error.length+' not accepted by Xero</div><div class="tbl-wrap"><table><tbody>'+errRows+'</tbody></table></div>'+(iss.error.length>25?'<div class="hint">Showing the first 25.</div>':'') +
           '<div class="hint">Fix the cause (in the app, or in Xero — e.g. approve a draft invoice), then press Retry.</div>' : '<div class="hint" style="margin-top:8px;">No errors.</div>') +
         renderXeroSkipped() + renderXeroRounding()
@@ -9261,7 +9281,7 @@ import './platform.js?v=2026-12-03.65';
   function renderXeroRounding(){
     var fr = STATE.xeroRound, busy = STATE.xeroBusy;
     var html = '<div class="section-label" style="margin-top:14px;">VAT rounding (cent differences)</div>' +
-      '<p class="hint" style="margin-top:0;">Invoices sent from now on match the app’s total to the cent. This corrects invoices already in Xero that are a cent or two different and have no payment yet.</p>' +
+      '<p class="hint" style="margin-top:0;">Invoices sent from now on match the app’s total to the cent. This corrects invoices already in Xero whose total differs from the app because of rounding and that have no payment yet. Sync now does this too.</p>' +
       '<button class="btn btn-sm" data-action="xero-fix-round"'+(busy?' disabled':'')+'>'+(busy==='fixRound'?'Checking Xero… (up to a minute)':'Fix cent differences')+'</button>';
     if(!fr) return html;
     var row = function(r){ return '<tr><td>'+escapeHtml(r.number)+'</td><td>'+escapeHtml(r.customer||'')+'</td><td class="num">App '+money(r.app)+'</td><td class="num">Xero '+money(r.xero)+'</td>'+(r.error?'<td style="color:var(--critical);">'+escapeHtml(r.error)+'</td>':'')+'</tr>'; };
