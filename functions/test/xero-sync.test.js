@@ -106,11 +106,13 @@ test('link, push, payments and pull', async () => {
 
   // a new receipt after go-live goes straight to Xero; void deletes it
   db.S['receipts/r3'] = { number: 'DSX-R0003', orderId: 'o1', amount: 50, method: 'cash', date: '2099-01-01', kind: 'payment' };
+  X.invoices[0].AmountDue = 50; // still owing in Xero
   await xs.pushOne('receipts', 'r3');
   assert.strictEqual(db.S['receipts/r3'].xero.status, 'synced'); assert.strictEqual(X.payments[1].Account.AccountID, 'ACC-CASH');
   db.S['receipts/r3'].voided = true;
   await xs.pushOne('receipts', 'r3');
   assert.strictEqual(X.deleted, db.S['receipts/r3'].xeroPaymentId); assert.strictEqual(db.S['receipts/r3'].xero.status, 'deleted');
+  X.invoices[0].AmountDue = 0;
 
   // credit note: created and applied to its invoice
   db.S['creditNotes/cn1'] = { number: 'DSX-CN0001', orderId: 'o2', invoiceNumber: 'DSX-INV0002', date: '2099-01-02', vatEnabled: true, total: 115, items: [{ description: 'Refund', qty: 1, unitPrice: 100 }] };
@@ -220,4 +222,64 @@ test('money with no invoice goes to Xero as an overpayment and is applied later'
   assert.strictEqual(db.S['customers/c9'].xero.status, 'synced');
   assert.strictEqual(sa.left.pending, 0);
   assert.ok(db.S['xero/connection'].lastManualSync.at);
+
+  // a paid invoice changed in the app: Xero would refuse it, so it is not sent; the difference is reported
+  const inv400 = X.invoices.find((i) => i.InvoiceNumber === 'DSX-INV0400');
+  inv400.AmountPaid = 115; inv400.Total = 115; inv400.Status = 'PAID';
+  const postsBefore = X.calls.filter((c) => /POST \/api.xro\/2.0\/Invoices/.test(c)).length;
+  db.S['orders/j1'].invoiceLineItems = [{ description: 'Sign', qty: 1, unitPrice: 120 }];
+  await xs.pushOne('orders', 'j1');
+  assert.strictEqual(db.S['orders/j1'].xeroInv.status, 'locked');
+  assert.strictEqual(db.S['orders/j1'].xeroInv.diff, 23);
+  assert.strictEqual(X.calls.filter((c) => /POST \/api.xro\/2.0\/Invoices/.test(c)).length, postsBefore, 'nothing sent to Xero');
+  // a change that keeps the same total (e.g. a description) is simply marked as in step
+  db.S['orders/j1'].invoiceLineItems = [{ description: 'Shop sign', qty: 1, unitPrice: 100 }];
+  await xs.pushOne('orders', 'j1');
+  assert.strictEqual(db.S['orders/j1'].xeroInv.status, 'synced');
+  // an earlier Xero refusal is cleared by Sync now
+  db.S['orders/j1'].xeroInv = { status: 'error', error: 'To update fields on a paid invoice line item, you must supply a LineItemID; The status AUTHORISED cannot be applied to the invoice because it has payments or credit notes allocated to it.', hash: 'old' };
+  const sync2 = await xs.syncAll();
+  assert.strictEqual(sync2.cleared, 1);
+  assert.strictEqual(db.S['orders/j1'].xeroInv.status, 'synced');
+});
+
+test('a cash/card receipt on an invoice Xero shows as settled goes in as an overpayment', async () => {
+  const X = fakeXero();
+  const db = makeDb();
+  const xs = makeSync({ db, admin: { firestore: { FieldValue: {} } }, logger: { info() {}, warn() {}, error() {} }, clientId: () => 'id', clientSecret: () => 'sec', scopes: () => 's' });
+  db.S['config/business'] = { businessVatNumber: '4123', vatRate: 15, xeroPayCash: 'ACC-CASH', xeroPayEft: 'ACC-BANK', xeroPayCard: 'ACC-CARD' };
+  db.S['xero/connection'] = { refreshToken: 'RT', tenantId: 'T1', tenantName: 'DsignX', linkedAt: '2026-11-21T00:00:00Z' };
+  db.S['customers/c1'] = { name: 'Kroon Motors', type: 'business', xeroContactId: 'XC-kroon' };
+  X.invoices.push({ InvoiceID: 'XI-paid', InvoiceNumber: 'DSX-INV0500', Status: 'PAID', AmountDue: 0, Total: 138 });
+  X.invoices.push({ InvoiceID: 'XI-part', InvoiceNumber: 'DSX-INV0501', Status: 'AUTHORISED', AmountDue: 40, Total: 100 });
+  X.invoices.push({ InvoiceID: 'XI-full', InvoiceNumber: 'DSX-INV0502', Status: 'AUTHORISED', AmountDue: 60, Total: 60 });
+  X.invoices.push({ InvoiceID: 'XI-draft', InvoiceNumber: 'DSX-INV0503', Status: 'DRAFT', AmountDue: 60, Total: 60 });
+  const job = (id, inv, num) => { db.S['orders/' + id] = { customerId: 'c1', customerName: 'Kroon Motors', xeroInvoiceId: inv, invoiceNumber: num, xeroInv: { status: 'synced' } }; };
+  job('p', 'XI-paid', 'DSX-INV0500'); job('q', 'XI-part', 'DSX-INV0501'); job('f', 'XI-full', 'DSX-INV0502'); job('d', 'XI-draft', 'DSX-INV0503');
+  const rec = (id, order, amt, method) => { db.S['receipts/' + id] = { number: 'DSX-R' + id, orderId: order, amount: amt, method, date: '2026-12-01', kind: 'payment', customerId: 'c1', invoiceNumber: db.S['orders/' + order].invoiceNumber }; };
+  // 1. invoice already paid in Xero (by EFT) → whole cash receipt becomes an overpayment, nothing applied
+  rec('1', 'p', 138, 'cash');
+  db.S['receipts/1'].xero = { status: 'error', error: 'Payments can only be made against Authorised documents; Payment amount exceeds the amount outstanding on this document' };
+  const s = await xs.syncAll();
+  assert.ok(s.cleared >= 1);
+  assert.strictEqual(db.S['receipts/1'].xero.status, 'overpayment');
+  const o1 = X.overs[db.S['receipts/1'].xeroOverpaymentId];
+  assert.strictEqual(o1.b.LineItems[0].LineAmount, 138); assert.strictEqual(o1.b.BankAccount.AccountID, 'ACC-CASH');
+  assert.ok(/already settled/.test(o1.b.LineItems[0].Description));
+  assert.strictEqual(X.payments.length, 0);
+  // 2. invoice owes less than the card receipt → overpayment, the R40 still owing applied, R60 left on account
+  rec('2', 'q', 100, 'card');
+  await xs.pushOne('receipts', '2');
+  assert.strictEqual(db.S['receipts/2'].xero.status, 'synced');
+  assert.strictEqual(db.S['receipts/2'].xeroAlloc.amount, 40);
+  assert.strictEqual(X.overs[db.S['receipts/2'].xeroOverpaymentId].RemainingCredit, 60);
+  assert.strictEqual(X.overs[db.S['receipts/2'].xeroOverpaymentId].b.BankAccount.AccountID, 'ACC-CARD');
+  // 3. normal case → an ordinary payment
+  rec('3', 'f', 60, 'cash');
+  await xs.pushOne('receipts', '3');
+  assert.strictEqual(db.S['receipts/3'].xero.status, 'synced'); assert.strictEqual(X.payments.length, 1);
+  // 4. draft invoice → asks to approve it first
+  rec('4', 'd', 60, 'cash');
+  await assert.rejects(xs.pushOne('receipts', '4'));
+  assert.ok(/draft/.test(db.S['receipts/4'].xero.error));
 });

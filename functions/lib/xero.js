@@ -243,7 +243,7 @@ function receiptPlan(r, order, linkedAt, sourceReceipt) {
 }
 // Xero "receive overpayment" bank transaction.
 function overpaymentPayload(r, ctx) {
-  const label = r.kind === 'onaccount' ? 'Payment on account' : 'Deposit' + (r.jobNumber ? ' ' + r.jobNumber : '');
+  const label = ctx.label ? ctx.label + (r.invoiceNumber ? ' ' + r.invoiceNumber : (r.jobNumber ? ' ' + r.jobNumber : '')) : r.kind === 'onaccount' ? 'Payment on account' : 'Deposit' + (r.jobNumber ? ' ' + r.jobNumber : '');
   return {
     Type: 'RECEIVE-OVERPAYMENT',
     Contact: { ContactID: ctx.contactId },

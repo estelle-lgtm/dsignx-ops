@@ -166,6 +166,24 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
         const ex = (f.Invoices || []).find((i) => i.Type === 'ACCREC' && i.Status !== 'DELETED');
         if (ex) id = ex.InvoiceID;
       }
+      // Xero locks an invoice once a payment or credit note is on it. Don't try to change it: if the
+      // totals still agree there is nothing to send; if not, say so plainly instead of failing.
+      if (id) {
+        const cur = ((await api('GET', '/Invoices/' + id)).Invoices || [])[0] || {};
+        if (Number(cur.AmountPaid) > 0 || Number(cur.AmountCredited) > 0 || cur.Status === 'PAID') {
+          const vendor = !!String(cfg.businessVatNumber || '').trim();
+          const appTotal = X.docTotal(o.invoiceLineItems, !!o.invoiceVatEnabled && vendor, Number(ctx.vatRate) || Number(cfg.vatRate) || 15);
+          const diff = X.round2(appTotal - Number(cur.Total));
+          const base = { xeroInvoiceId: id, xeroInvoiceStatus: cur.Status || '', xeroAmountDue: Number(cur.AmountDue) || 0 };
+          if (Math.abs(diff) < 0.005) {
+            await ref.set(Object.assign(base, stamp('xeroInv', 'synced', { hash, created, note: 'Paid in Xero — totals agree' })), { merge: true });
+          } else {
+            await ref.set(Object.assign(base, stamp('xeroInv', 'locked', { hash, created, appTotal, xeroTotal: Number(cur.Total), diff,
+              note: 'Paid in Xero, so Xero won’t accept the change. App ' + appTotal.toFixed(2) + ' vs Xero ' + Number(cur.Total).toFixed(2) + ' (difference ' + diff.toFixed(2) + ').' })), { merge: true });
+          }
+          return;
+        }
+      }
       const body = id ? Object.assign({ InvoiceID: id }, payload) : payload;
       const r = await api('POST', '/Invoices?unitdp=4', { Invoices: [body] }, { idem: id ? null : 'inv-' + ref.id + '-' + hash });
       const inv = (r.Invoices || [])[0] || {};
@@ -234,6 +252,18 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
         const ex = (f.CreditNotes || [])[0];
         if (ex) id = ex.CreditNoteID;
       }
+      // a credit note already applied to an invoice is locked in Xero in the same way
+      if (id && c.xero && c.xero.allocated) {
+        const cur = ((await api('GET', '/CreditNotes/' + id)).CreditNotes || [])[0] || {};
+        const used = X.round2(Number(cur.Total) - Number(cur.RemainingCredit != null ? cur.RemainingCredit : cur.Total));
+        if (used > 0.004) {
+          const appTotal = X.docTotal(c.items, !!c.vatEnabled, Number(ctx.vatRate) || Number(cfg.vatRate) || 15);
+          const same = Math.abs(appTotal - Number(cur.Total)) < 0.005 && !c.voided;
+          await ref.set(Object.assign({ xeroCreditNoteId: id }, stamp('xero', same ? 'synced' : 'locked', { hash, allocated: true,
+            note: same ? 'Applied in Xero — totals agree' : (c.voided ? 'Applied to an invoice in Xero, so Xero won’t void it. Remove the allocation in Xero, then Retry.' : 'Applied in Xero, so Xero won’t accept the change.') })), { merge: true });
+          return;
+        }
+      }
       const body = id ? Object.assign({ CreditNoteID: id }, payload) : payload;
       const r = await api('POST', '/CreditNotes?unitdp=4', { CreditNotes: [body] });
       const cn = (r.CreditNotes || [])[0] || {};
@@ -278,6 +308,16 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
       if (plan.action === 'allocate') return allocateOverpayment(ref, r, order, plan.from, src);
       const acct = X.paymentAccountFor(r, cfg, src);
       if (!acct.id) { const e = new Error('Choose the Xero account for ' + acct.label + ' payments under Settings → Xero'); e.kind = 'invalid'; throw e; }
+      // App receipts are cash/card; EFTs are captured in Xero. If Xero shows the invoice as already settled
+      // (or owing less than this receipt), the money still goes to Xero — as an overpayment on the customer,
+      // with whatever the invoice still owes applied to it.
+      if (r.method !== 'alloc') {
+        const cur = ((await api('GET', '/Invoices/' + order.xeroInvoiceId)).Invoices || [])[0] || {};
+        if (cur.Status === 'DRAFT' || cur.Status === 'SUBMITTED') { const e = new Error('Invoice ' + (order.invoiceNumber || '') + ' is still a draft in Xero — approve it, then Retry'); e.kind = 'invalid'; throw e; }
+        if (cur.Status !== 'AUTHORISED' || Number(cur.AmountDue || 0) < X.round2(r.amount) - 0.004) {
+          return sendOverpayment(ref, r, cfg, order, cur.Status === 'AUTHORISED' ? 'Payment' : 'Payment (invoice already settled in Xero)');
+        }
+      }
       const body = X.paymentPayload(r, { invoiceId: order.xeroInvoiceId, accountId: acct.id, date: src ? src.date : r.date });
       const res = await api('PUT', '/Payments', { Payments: [body] }, { idem: 'pay-' + ref.id });
       const p = (res.Payments || [])[0] || {};
@@ -290,7 +330,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
   }
 
   /* ---------------- overpayments: money with no invoice in Xero yet ---------------- */
-  async function sendOverpayment(ref, r, cfg, order) {
+  async function sendOverpayment(ref, r, cfg, order, label) {
     const acct = X.paymentAccountFor(r, cfg, null);
     if (!acct.id) { const e = new Error('Choose the Xero account for ' + acct.label + ' payments under Settings → Xero'); e.kind = 'invalid'; throw e; }
     let amount = X.round2(r.amount);
@@ -302,7 +342,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     if (amount <= 0) { await ref.set(stamp('xero', 'synced', { note: 'Fully allocated already' }), { merge: true }); return; }
     const who = order || { customerId: r.customerId, customerName: r.customerName };
     const contactId = await contactIdForOrder(who);
-    const body = X.overpaymentPayload(r, { contactId, accountId: acct.id, amount, currency: cfg.currency || 'ZAR' });
+    const body = X.overpaymentPayload(r, { contactId, accountId: acct.id, amount, currency: cfg.currency || 'ZAR', label });
     const res = await api('PUT', '/BankTransactions', { BankTransactions: [body] }, { idem: 'over-' + ref.id });
     const bt = (res.BankTransactions || [])[0] || {};
     if (!bt.OverpaymentID) { const e = new Error('Xero did not return the overpayment'); e.kind = 'retry'; throw e; }
@@ -324,13 +364,13 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
   async function allocateOverpayment(ref, r, order, overId, src) {
     const [ov, inv] = await Promise.all([api('GET', '/Overpayments/' + overId), api('GET', '/Invoices/' + order.xeroInvoiceId)]);
     const o = (ov.Overpayments || [])[0] || {}; const i = (inv.Invoices || [])[0] || {};
-    const credit = Number(o.RemainingCredit) || 0, due = Number(i.AmountDue) || 0;
+    const credit = Number(o.RemainingCredit) || 0, due = (i.Status === 'AUTHORISED' || i.Status === 'DRAFT' || i.Status === 'SUBMITTED') ? (Number(i.AmountDue) || 0) : 0;
     if (i.Status === 'DRAFT' || i.Status === 'SUBMITTED') { const e = new Error('Invoice ' + (order.invoiceNumber || '') + ' is still a draft in Xero — approve it, then Retry'); e.kind = 'invalid'; throw e; }
     const want = X.round2(r.method === 'alloc' ? r.amount : Math.min(Number(r.xeroOverAmount) || Number(r.amount) || 0, credit));
     const amount = X.round2(Math.min(want, credit, due));
     if (amount <= 0) {
       if (r.method === 'alloc') { const e = new Error(credit <= 0 ? 'Nothing left on the overpayment in Xero' : 'Invoice ' + (order.invoiceNumber || '') + ' is already paid in Xero'); e.kind = 'invalid'; throw e; }
-      await ref.set(stamp('xero', 'overpayment', { note: due <= 0 ? 'Invoice already paid in Xero — deposit left as an overpayment' : 'Nothing left to apply' }), { merge: true });
+      await ref.set(stamp('xero', 'overpayment', { note: due <= 0 ? 'Invoice already settled in Xero — left as an overpayment on the customer' : 'Nothing left to apply' }), { merge: true });
       return;
     }
     if (r.method === 'alloc' && amount < want) { const e = new Error('Xero has only ' + (credit < due ? 'R ' + credit.toFixed(2) + ' left on the overpayment' : 'R ' + due.toFixed(2) + ' still due on ' + (order.invoiceNumber || 'the invoice'))); e.kind = 'invalid'; throw e; }
@@ -688,6 +728,33 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
   }
 
 
+
+  // Errors Xero gave when the app tried to change a paid invoice / applied credit note: run them through
+  // again — they now end up synced (totals agree) or "locked" (paid in Xero, totals differ).
+  var LOCKED_RE = /LineItemID|payments or credit notes allocated|has payments|allocated to it|not of valid status for modification/i;
+  async function retryLockedErrors(untilMs) {
+    let n = 0;
+    for (const [coll, field, key] of [['orders', 'xeroInv.status', 'xeroInv'], ['creditNotes', 'xero.status', 'xero']]) {
+      const snap = await db.collection(coll).where(field, '==', 'error').get();
+      for (const d of snap.docs) {
+        if (untilMs && Date.now() > untilMs) return n;
+        const st = d.data()[key] || {};
+        if (!LOCKED_RE.test(String(st.error || ''))) continue;
+        await d.ref.set({ [key]: Object.assign({}, st, { hash: '' }) }, { merge: true });
+        try { await pushOne(coll, d.id); n++; } catch (e) { if (e.kind === 'rate') return n; }
+      }
+    }
+    // receipts Xero refused because the invoice was already settled there: these now go as overpayments
+    const rs = await db.collection('receipts').where('xero.status', '==', 'error').get();
+    for (const d of rs.docs) {
+      if (untilMs && Date.now() > untilMs) return n;
+      const st = d.data().xero || {};
+      if (!SETTLED_RE.test(String(st.error || ''))) continue;
+      try { await pushOne('receipts', d.id); n++; } catch (e) { if (e.kind === 'rate') return n; }
+    }
+    return n;
+  }
+  var SETTLED_RE = /Authorised documents|exceeds the amount outstanding/i;
   /* ---------------- manual "Sync now" from Settings ---------------- */
   // Reads what changed in Xero, sends what the app has not sent yet (for up to about 40 seconds, so the
   // screen gets an answer), corrects rounding differences on unpaid invoices, and reports what is left.
@@ -707,6 +774,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     const started = Date.now();
     const res = {};
     try { res.pull = await pull(); } catch (e) { res.pullError = e.message; if (e.kind === 'auth' || e.kind === 'notconnected') throw e; }
+    try { res.cleared = await retryLockedErrors(started + 15000); } catch (e) { res.clearError = e.message; }
     try { res.sweep = await sweep(500, started + 30000); } catch (e) { res.sweepError = e.message; }
     try { const fr = await fixRounding(12, started + 50000); res.rounding = { checked: fr.checked, fixed: fr.fixed.length, locked: fr.locked.length, failed: fr.failed.length, more: fr.more || 0 }; } catch (e) { res.roundingError = e.message; }
     try { res.left = await waitingCounts(); } catch (e) { /* counts are only for the screen */ }

@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-09.69';
+import './platform.js?v=2026-12-09.70';
 
 (function(){
   "use strict";
@@ -2002,7 +2002,7 @@ import './platform.js?v=2026-12-09.69';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.69</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.70</span></div>' +
       '</div>'
     );
   }
@@ -9223,7 +9223,7 @@ import './platform.js?v=2026-12-09.69';
     var bits = [];
     bits.push((p.payments||0)+' payment'+(p.payments===1?'':'s')+' and '+((p.contacts||0)+(p.newCustomers||0))+' contact change'+(((p.contacts||0)+(p.newCustomers||0))===1?'':'s')+' read from Xero');
     bits.push((w.pushed||0)+' record'+(w.pushed===1?'':'s')+' sent to Xero'+(w.failed?' ('+w.failed+' not accepted)':''));
-    if(r.cleared) bits.push(r.cleared+' earlier Xero refusal'+(r.cleared===1?'':'s')+' on paid invoices cleared up');
+    if(r.cleared) bits.push(r.cleared+' earlier Xero refusal'+(r.cleared===1?'':'s')+' cleared up (paid invoices, and receipts sent as overpayments)');
     if(rd.checked!=null) bits.push(rd.fixed ? rd.fixed+' invoice'+(rd.fixed===1?'':'s')+' corrected for rounding' : 'no rounding differences on unpaid invoices');
     if(rd.locked) bits.push(rd.locked+' paid invoice'+(rd.locked===1?' has':'s have')+' a rounding difference Xero won’t let us change');
     var left = (l.pending||0) ? '<strong>'+l.pending+'</strong> still waiting — '+((w.more||rd.more) ? 'press Sync now again, or ' : '')+'they go with the automatic sync' : 'Nothing waiting';
