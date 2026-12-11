@@ -540,7 +540,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
       }
       if (p.Status === 'DELETED') continue;
       const ref = String(p.Reference || '');
-      const m = /DSX-R\d+/.exec(ref);
+      const m = /DSX-R\d+(?:-A\d+)?/.exec(ref);
       if (m) { const byNo = await db.collection('receipts').where('number', '==', m[0]).limit(1).get(); if (!byNo.empty) { await byNo.docs[0].ref.set({ xeroPaymentId: p.PaymentID }, { merge: true }); continue; } }
       const os = await db.collection('orders').where('xeroInvoiceId', '==', invId).limit(1).get();
       if (os.empty) continue;
@@ -840,7 +840,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
       seen = X.round2(seen + Number(p.Amount));
       const ex = await db.collection('receipts').where('xeroPaymentId', '==', p.PaymentID).limit(1).get();
       if (!ex.empty) continue;
-      const m = /DSX-R\d+/.exec(String(p.Reference || ''));
+      const m = /DSX-R\d+(?:-A\d+)?/.exec(String(p.Reference || ''));
       if (m) { const byNo = await db.collection('receipts').where('number', '==', m[0]).limit(1).get(); if (!byNo.empty) { await byNo.docs[0].ref.set({ xeroPaymentId: p.PaymentID }, { merge: true }); continue; } }
       await addXeroReceipt(orderId, o, X.xeroDate(p.Date), X.round2(p.Amount), p.PaymentID, 'Paid in Xero' + (p.Reference ? ' — ' + p.Reference : ''), started);
       n++;
