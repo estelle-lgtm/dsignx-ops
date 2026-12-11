@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-11.74';
+import './platform.js?v=2026-12-11.76';
 
 (function(){
   "use strict";
@@ -2003,7 +2003,7 @@ import './platform.js?v=2026-12-11.74';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-11.74</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-11.76</span></div>' +
       '</div>'
     );
   }
@@ -4427,6 +4427,8 @@ import './platform.js?v=2026-12-11.74';
       else if(action==='msg-file-save'){ saveMsgFileToJob(el.getAttribute('data-url'), el.getAttribute('data-order')); }
       else if(action==='save-reminders'){ saveReminderSettings(); }
       else if(action==='send-reminders-now'){ sendRemindersNow(); }
+      else if(action==='wa-rem-preview'){ waReminderCall('preview'); }
+      else if(action==='wa-rem-send'){ waReminderCall('send'); }
       else if(action==='report-pdf'){ commissionReportPdf(); }
       else if(action==='adj-add'){ addAdj(); }
       else if(action==='adj-delete'){ deleteAdj(el.getAttribute('data-id')); }
@@ -4736,6 +4738,7 @@ import './platform.js?v=2026-12-11.74';
     };
 
     app.onchange = function(e){
+      if(e.target && e.target.id==='cfNoWaRem' && STATE.customerForm){ STATE.customerForm.draft.noWaReminders = !!e.target.checked; return; }
       if(e.target.id==='cfDelSame' && STATE.customerForm){ STATE.customerForm.draft.deliverySame = e.target.checked; render(); return; }
       if(e.target.id==='boardSearch' && STATE.boardQuery!==e.target.value){ STATE.boardQuery = e.target.value; render(); focusEl('boardSearch'); }
       if(e.target.id==='customerSearch' && STATE.customerQuery!==e.target.value){ STATE.customerQuery = e.target.value; render(); focusEl('customerSearch'); }
@@ -5040,7 +5043,8 @@ import './platform.js?v=2026-12-11.74';
       deliverySame: c ? c.deliverySame!==false : true,
       deliveryAddress: Object.assign(blankAddress(), (c && c.deliveryAddress) || {}),
       contacts: ((c && c.contacts) || []).map(function(p){ return Object.assign(blankPerson(), p); }),
-      createdById: (c && c.createdById) || ''
+      createdById: (c && c.createdById) || '',
+      noWaReminders: !!(c && c.noWaReminders)
     };
     STATE.customerForm = {id: c ? c.id : null, draft: d, errors: {}};
     render();
@@ -5104,7 +5108,7 @@ import './platform.js?v=2026-12-11.74';
       type: d.type,
       name: d.name.trim().replace(/\s+/g,' '),
       firstName: d.firstName.trim(), lastName: d.lastName.trim(),
-      email: d.email.trim(), phone: d.phone.trim(), notes: d.notes,
+      email: d.email.trim(), phone: d.phone.trim(), notes: d.notes, noWaReminders: !!d.noWaReminders,
       postalAddress: cleanAddress(d.postalAddress),
       deliverySame: !!d.deliverySame,
       deliveryAddress: d.deliverySame ? cleanAddress(blankAddress()) : cleanAddress(d.deliveryAddress),
@@ -5184,7 +5188,8 @@ import './platform.js?v=2026-12-11.74';
             (d.deliverySame ? '' : addressFields('cfDa','deliveryAddress', d.deliveryAddress)) +
           '</div>' +
           contacts +
-          '<div class="form-section"><div class="field"><label for="cfNotes">Notes</label><textarea id="cfNotes" data-cf="notes" rows="3">'+escapeHtml(d.notes||'')+'</textarea></div></div>' +
+          '<div class="form-section"><div class="field"><label for="cfNotes">Notes</label><textarea id="cfNotes" data-cf="notes" rows="3">'+escapeHtml(d.notes||'')+'</textarea></div>' +
+            '<label style="display:flex; gap:8px; align-items:center; cursor:pointer; font-size:13px;"><input type="checkbox" id="cfNoWaRem" style="width:auto;"'+(d.noWaReminders?' checked':'')+'> Don’t send this customer automatic payment reminders (WhatsApp or email)</label></div>' +
           (f.id ? renderCreatedByField(d) : '') +
           '<div class="modal-foot">' +
             '<button class="btn btn-ghost" data-action="cf-cancel">Cancel</button>' +
@@ -8136,16 +8141,57 @@ import './platform.js?v=2026-12-11.74';
       '<label style="display:flex; gap:8px; align-items:center; margin-bottom:10px; cursor:pointer;"><input type="checkbox" id="cfgRemOn" style="width:auto;"'+(on?' checked':'')+'> Send payment reminders automatically</label>' +
       '<div class="field"><label for="cfgRemEvery">Repeat every (days) while unpaid</label><input type="number" id="cfgRemEvery" min="1" max="60" style="max-width:110px;" value="'+every+'"></div>' +
       renderProfileTaskSettings() +
+      renderWaReminderSettings() +
       '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
         '<button class="btn btn-primary btn-sm" data-action="save-reminders">Save</button>' +
         '<button class="btn btn-sm" data-action="send-reminders-now"'+(STATE.remBusy?' disabled':'')+'>'+(STATE.remBusy?'Checking…':'Send reminders now')+'</button>' +
       '</div>' +
     '</div>';
   }
+  // WhatsApp payment reminders straight to customers (approved Bird templates), from the server.
+  function renderWaReminderSettings(){
+    var c = STATE.config, on = !!c.waReminders, every = Number(c.waReminderEveryDays)||7, start = Number(c.waReminderStartDays)||1;
+    var min = c.waReminderMin!=null && c.waReminderMin!=='' ? Number(c.waReminderMin) : 20;
+    var pv = STATE.waRemPreview, busy = STATE.waRemBusy;
+    var html = '<div class="section-label" style="margin-top:16px;">Payment reminders to customers (WhatsApp or email)</div>' +
+      '<div class="hint" style="margin:-4px 0 10px;">Every weekday at 09:00 customers with an unpaid invoice get a reminder — first the set number of days after the invoice date, then again every few days until it is paid. By WhatsApp from the DsignX number: one invoice → the approved “Payment reminder” (invoice number, amount owing, due date); several → one “Statement” message with the account balance. Customers with no cellphone number get the same by <strong>email</strong> (with your banking details). <strong>Nothing is sent when the invoice’s balance or the customer’s account balance is the minimum or less.</strong> Customers can be excluded on their profile (Edit).</div>' +
+      '<label style="display:flex; gap:8px; align-items:center; margin-bottom:10px; cursor:pointer;"><input type="checkbox" id="cfgWaRemOn" style="width:auto;"'+(on?' checked':'')+'> Send payment reminders to customers automatically</label>' +
+      '<div class="field-row3">' +
+        '<div class="field"><label for="cfgWaRemStart">First reminder (days after invoice date)</label><input type="number" id="cfgWaRemStart" min="1" max="90" value="'+start+'"></div>' +
+        '<div class="field"><label for="cfgWaRemEvery">Repeat every (days)</label><input type="number" id="cfgWaRemEvery" min="1" max="60" value="'+every+'"></div>' +
+        '<div class="field"><label for="cfgWaRemMin">Don’t send at or below (R)</label><input type="text" inputmode="decimal" id="cfgWaRemMin" value="'+min.toFixed(2)+'"></div>' +
+      '</div>' +
+      '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">' +
+        '<button class="btn btn-sm" data-action="wa-rem-preview"'+(busy?' disabled':'')+'>'+(busy==='preview'?'Checking…':'Preview who gets one today')+'</button>' +
+        '<button class="btn btn-sm" data-action="wa-rem-send"'+(busy?' disabled':'')+'>'+(busy==='send'?'Sending…':'Send reminders now')+'</button>' +
+      '</div>';
+    if(pv){
+      var row = function(x){ return '<tr><td>'+escapeHtml(x.name)+'</td><td class="mono">'+escapeHtml(x.channel==='email' ? 'Email: '+(x.email||'') : (x.phone?('WhatsApp +'+x.phone):''))+'</td><td>'+escapeHtml((x.invoices||[]).join(', '))+'</td><td>'+(x.template==='dsignx_statement'?'Statement':'Payment reminder')+(x.channel==='email'?' (email)':'')+'</td><td class="num">'+money(x.amount)+'</td>'+(x.error?'<td style="color:var(--critical);">'+escapeHtml(x.error)+'</td>':'')+'</tr>'; };
+      html += '<div class="hint" style="margin:0 0 6px;">'+(pv.sentNow ? '<strong>'+pv.send.length+' sent</strong>' : '<strong>'+pv.send.length+' would be sent</strong> today')+' &middot; '+pv.skipped.length+' left out'+(pv.failed && pv.failed.length ? ' &middot; <span style="color:var(--critical);">'+pv.failed.length+' failed</span>' : '')+'</div>';
+      if(pv.send.length || (pv.failed||[]).length) html += '<div class="tbl-wrap" style="margin-bottom:8px;"><table><thead><tr><th>Customer</th><th>Sent to</th><th>Invoices</th><th>Message</th><th class="num">Amount</th></tr></thead><tbody>'+pv.send.concat(pv.failed||[]).map(row).join('')+'</tbody></table></div>';
+      if(pv.skipped.length) html += '<details style="margin-bottom:10px;"><summary class="hint" style="cursor:pointer;">Left out ('+pv.skipped.length+')</summary><div class="tbl-wrap"><table><tbody>'+pv.skipped.map(function(x){ return '<tr><td>'+escapeHtml(x.name)+'</td><td class="mono">'+escapeHtml(x.invoice)+'</td><td class="num">'+money(x.amount)+'</td><td>'+escapeHtml(x.reason)+'</td></tr>'; }).join('')+'</tbody></table></div></details>';
+    }
+    return html;
+  }
+  function waReminderCall(action){
+    if(!isOwnerRole() || STATE.waRemBusy) return;
+    if(!(window.DSX && window.DSX.call)){ toast('WhatsApp reminders need the live app'); return; }
+    if(action==='send' && !confirm('Send payment reminders (WhatsApp / email) to customers now? Use “Preview” first to see who gets one.')) return;
+    STATE.waRemBusy = action; render();
+    window.DSX.call('waReminders', {action:action}).then(function(r){
+      var d = (r && r.data) || r || {}; STATE.waRemBusy = ''; d.send = d.send||[]; d.skipped = d.skipped||[]; d.sentNow = action==='send'; STATE.waRemPreview = d; render();
+      toast(action==='send' ? (d.send.length+' reminder'+(d.send.length===1?'':'s')+' sent') : (d.send.length+' customer'+(d.send.length===1?'':'s')+' would get a reminder today'));
+    }).catch(function(e){ STATE.waRemBusy = ''; render(); toast((e && /not.found|NOT_FOUND|internal/i.test(String(e.code||e.message))) ? 'Deploy the functions first (firebase deploy --only functions)' : 'WhatsApp reminders: '+((e && e.message) || 'try again')); });
+  }
   function saveReminderSettings(){
     if(!isOwnerRole()) return;
-    var patch = {paymentReminders: !!document.getElementById('cfgRemOn').checked, reminderEveryDays: Math.min(60, Math.max(1, parseInt(document.getElementById('cfgRemEvery').value,10)||7)),
-                 profileTasks: !!document.getElementById('cfgProfOn').checked, profileEveryDays: Math.min(60, Math.max(1, parseInt(document.getElementById('cfgProfEvery').value,10)||7))};
+    var minRaw = String((document.getElementById('cfgWaRemMin')||{}).value||'20').replace(/[^0-9.,]/g,'').replace(',', '.');
+    var waPatch = document.getElementById('cfgWaRemOn') ? {waReminders: !!document.getElementById('cfgWaRemOn').checked,
+      waReminderStartDays: Math.min(90, Math.max(1, parseInt(document.getElementById('cfgWaRemStart').value,10)||1)),
+      waReminderEveryDays: Math.min(60, Math.max(1, parseInt(document.getElementById('cfgWaRemEvery').value,10)||7)),
+      waReminderMin: Math.max(0, Math.round((Number(minRaw)||0)*100)/100)} : {};
+    var patch = Object.assign(waPatch, {paymentReminders: !!document.getElementById('cfgRemOn').checked, reminderEveryDays: Math.min(60, Math.max(1, parseInt(document.getElementById('cfgRemEvery').value,10)||7)),
+                 profileTasks: !!document.getElementById('cfgProfOn').checked, profileEveryDays: Math.min(60, Math.max(1, parseInt(document.getElementById('cfgProfEvery').value,10)||7))});
     STATE.config = Object.assign({}, STATE.config, patch);
     if(STATE.isLive && STATE.db){ STATE.db.doc('config/business').merge(patch).then(function(){ toast('Reminder settings saved'); }).catch(function(){ toast('Could not save — try again'); }); }
     else { toast('Reminder settings saved'); render(); }

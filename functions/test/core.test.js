@@ -165,3 +165,41 @@ test('cleanBirdKey keeps the whole key, including _ and - in the secret', () => 
   assert.strictEqual(core.cleanBirdKey('  "bk_eu1_Ab_c-D"\n'), 'bk_eu1_Ab_c-D');
   assert.strictEqual(core.cleanBirdKey('BIRD_API_KEY=bk_us1_AbC123'), 'bk_us1_AbC123');
 });
+
+test('WhatsApp payment reminders: R 20 minimum on invoice and account, one message per customer', () => {
+  const rem2 = require('../lib/reminders');
+  const cfg = { vatRate: 15, businessVatNumber: '', invoiceDueDays: 7 };
+  const inv = (id, cust, amount, date, extra) => Object.assign({ id, customerId: cust, customerName: cust.toUpperCase(), phone: '082 123 4567', invoiceNumber: 'INV-' + id, invoiceGeneratedAt: date, invoiceDueDays: 7,
+    invoiceLineItems: [{ qty: 1, unitPrice: amount }] }, extra || {});
+  const customers = [{ id: 'a', name: 'A', firstName: 'Anna' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }, { id: 'd', name: 'D', firstName: 'Dirk', email: 'd@example.co.za' }, { id: 'e', name: 'E', noWaReminders: true }, { id: 'f', name: 'F' }, { id: 'g', name: 'G' }];
+  const orders = [
+    inv('a1', 'a', 500, '2026-11-01'), inv('a2', 'a', 300, '2026-11-10'),       // two overdue → one statement message
+    inv('b1', 'b', 18, '2026-11-01'), inv('b2', 'b', 100, '2026-11-01'),       // b1 R18 skipped; b2 sent
+    inv('c1', 'c', 50, '2026-11-01'),                                          // R50 owing but R40 on account → account R10 → skipped
+    inv('d1', 'd', 100, '2026-11-01', { phone: '' }),                          // no phone → email
+    inv('g1', 'g', 100, '2026-11-01', { phone: '' }),                          // no phone, no email
+    inv('h1', 'a', 400, '2026-12-10'),                                         // issued yesterday → reminded (1 day after issue)
+    inv('e1', 'e', 100, '2026-11-01'),                                         // opted out
+    inv('f1', 'f', 100, '2026-12-11'),                                         // issued today → not yet
+  ];
+  const receipts = [{ orderId: 'b2', amount: 0 }, { kind: 'onaccount', customerId: 'c', amount: 40, id: 'oc' }];
+  const p = rem2.planWaReminders({ orders, receipts, credits: [], customers, cfg, sent: {}, today: '2026-12-11', everyDays: 7, minAmount: 20, startDays: 1 });
+  const by = {}; p.send.forEach((g) => { by[g.key] = g; });
+  assert.deepStrictEqual(Object.keys(by).sort(), ['a', 'b', 'd']);
+  assert.strictEqual(by.a.kind, 'statement'); assert.strictEqual(by.a.accountBalance, 1200); assert.strictEqual(by.a.phone, '27821234567'); assert.strictEqual(by.a.channel, 'whatsapp');
+  assert.strictEqual(by.a.items.length, 3);
+  assert.strictEqual(by.d.channel, 'email'); assert.strictEqual(by.d.email, 'd@example.co.za');
+  const em = rem2.reminderEmail(by.d, '2026-12-11', { bankName: 'FNB', bankAccountNumber: '123' });
+  assert.match(em.subject, /Payment reminder: invoice INV-d1 — R 100.00/); assert.match(em.text, /Hi Dirk/); assert.match(em.text, /was due on 8 Nov 2026/); assert.match(em.html, /FNB/);
+  assert.strictEqual(by.b.kind, 'invoice'); assert.strictEqual(by.b.items[0].order.id, 'b2');
+  const why = {}; p.skipped.forEach((x) => { why[x.invoice] = x.reason; });
+  assert.match(why['INV-b1'], /R 18.00 is R 20.00 or less/); assert.match(why['INV-c1'], /Account balance R 10.00/);
+  assert.match(why['INV-g1'], /No cellphone number or email/); assert.match(why['INV-e1'], /no WhatsApp reminders/); assert.ok(!why['INV-f1']);
+  const t = rem2.waReminderTemplate(by.a, '2026-12-11');
+  assert.strictEqual(t.slug, 'dsignx_statement'); assert.strictEqual(t.params.customer_name, 'Anna'); assert.strictEqual(t.params.amount, 'R 1,200.00');
+  const t2 = rem2.waReminderTemplate(by.b, '2026-12-11');
+  assert.strictEqual(t2.slug, 'dsignx_payment_reminder'); assert.strictEqual(t2.params.invoice_number, 'INV-b2'); assert.strictEqual(t2.params.due_date, '8 Nov 2026');
+  // reminded 3 days ago, every 7 → not again yet
+  const p2 = rem2.planWaReminders({ orders, receipts, credits: [], customers, cfg, sent: { b2: { lastSentAt: '2026-12-08' } }, today: '2026-12-11', everyDays: 7, minAmount: 20, startDays: 1 });
+  assert.ok(!p2.send.some((g) => g.key === 'b'));
+});

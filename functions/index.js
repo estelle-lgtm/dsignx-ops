@@ -232,6 +232,68 @@ exports.sendPaymentReminders = onCall(async (req) => {
   return runPaymentReminders('manual');
 });
 
+/* ---------------- WhatsApp payment reminders to customers ---------------- */
+// Settings → Payment reminders: when switched on, every weekday at 09:00 each customer with an unpaid
+// invoice (from 1 day after the invoice date) gets an approved WhatsApp template (one invoice: payment
+// reminder; several: statement) — or an email when there is no cellphone number — repeated every 7 days
+// (settable) while unpaid. Nothing goes out when the invoice or the account balance is the minimum
+// (R 20 by default) or less. The owner can preview the list and send it straight away.
+// Payment-reminder emails go out from (and replies come back to) this address.
+const REMINDER_EMAIL_FROM = 'info@dsignx.co.za';
+async function runWaReminders(trigger, dryRun) {
+  const cfg = (await db.doc('config/business').get()).data() || {};
+  if (trigger === 'schedule' && !cfg.waReminders) return { off: true };
+  const all = async (name) => (await db.collection(name).get()).docs.map((d) => Object.assign({ id: d.id }, d.data()));
+  const [orders, receipts, credits, customers, sentList] = await Promise.all([all('orders'), all('receipts'), all('creditNotes'), all('customers'), all('waReminders')]);
+  const sent = {}; sentList.forEach((r) => { sent[r.id] = r; });
+  const today = core.todayInJoburg();
+  const minAmount = cfg.waReminderMin != null ? Number(cfg.waReminderMin) : 20;
+  const plan = rem.planWaReminders({ orders, receipts, credits, customers, cfg, sent, today,
+    everyDays: cfg.waReminderEveryDays || 7, minAmount, startDays: cfg.waReminderStartDays || 1 });
+  const out = { today, minAmount, send: [], skipped: plan.skipped, failed: [] };
+  const birdKey = core.cleanBirdKey(BIRD_API_KEY.value());
+  for (const g of plan.send) {
+    const t = g.channel === 'email' ? Object.assign({ slug: 'email' }, rem.reminderEmail(g, today, cfg)) : rem.waReminderTemplate(g, today);
+    const row = { name: g.name, phone: g.phone, email: g.email, channel: g.channel, template: g.kind === 'statement' ? 'dsignx_statement' : 'dsignx_payment_reminder', invoices: g.items.map((it) => it.order.invoiceNumber || ''), amount: g.kind === 'statement' ? g.accountBalance : g.items[0].balance, accountBalance: g.accountBalance };
+    if (dryRun) { out.send.push(row); continue; }
+    try {
+      if (!birdKey) throw new Error('BIRD_API_KEY is not set on the server');
+      let res;
+      if (g.channel === 'email') {
+        const r = core.birdRequest('email_send', { to: g.email, subject: t.subject, html: t.html, text: t.text, reply_to: REMINDER_EMAIL_FROM, idempotency_key: 'remail-' + today + '-' + g.items.map((it) => it.order.id).join('-').slice(0, 200) },
+          { apiKey: birdKey, from: WA_FROM.value(), emailFrom: REMINDER_EMAIL_FROM, emailName: 'DsignX' });
+        res = await core.send(fetch, r);
+      } else {
+      const input = { to: '+' + g.phone, idempotency_key: 'rem-' + today + '-' + g.items.map((it) => it.order.id).join('-').slice(0, 200),
+        template: { slug: t.slug, language: 'en', components: [{ type: 'body', parameters: Object.keys(t.params).map((k) => ({ type: 'text', name: k, text: String(t.params[k]) })) }] } };
+      const r = core.birdRequest('whatsapp_send', input, { apiKey: birdKey, from: WA_FROM.value() });
+      res = await core.send(fetch, r);
+      }
+      for (const it of g.items) {
+        const prev = sent[it.order.id] || {};
+        await db.doc(`waReminders/${it.order.id}`).set({ lastSentAt: today, count: (prev.count || 0) + 1, invoiceNumber: it.order.invoiceNumber || '', phone: g.phone, email: g.email || '', channel: g.channel, template: t.slug, messageId: (res && res.id) || '' }, { merge: true });
+      }
+      out.send.push(row);
+    } catch (e) {
+      row.error = e.message; out.failed.push(row);
+      logger.warn('WhatsApp reminder failed', { name: g.name, message: e.message });
+    }
+  }
+  if (!dryRun) await db.collection('waReminderRuns').add({ at: new Date().toISOString(), trigger, sent: out.send.length, failed: out.failed.length, skipped: out.skipped.length,
+    list: out.send.concat(out.failed).slice(0, 200) });
+  logger.info('WhatsApp reminders', { trigger, dryRun: !!dryRun, sent: out.send.length, failed: out.failed.length, skipped: out.skipped.length });
+  return out;
+}
+exports.waPaymentReminders = onSchedule({ schedule: '0 9 * * 1-5', timeZone: 'Africa/Johannesburg', secrets: [BIRD_API_KEY] }, async () => { await runWaReminders('schedule', false); });
+exports.waReminders = onCall({ secrets: [BIRD_API_KEY], timeoutSeconds: 300 }, async (req) => {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  if ((await roleOf(req.auth.uid)) !== 'owner') throw new HttpsError('permission-denied', 'Only the owner can send WhatsApp reminders.');
+  const action = req.data && req.data.action;
+  if (action === 'preview') return runWaReminders('manual', true);
+  if (action === 'send') return runWaReminders('manual', false);
+  throw new HttpsError('invalid-argument', 'Unknown action');
+});
+
 /* ---------------- customer profile tasks ---------------- */
 // Every Monday at 07:40 (and on demand by the owner) each customer with a job whose profile is incomplete
 // gets a "Customer profile" task in Messages for the person who created the customer (or the owner).
