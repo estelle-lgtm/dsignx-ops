@@ -262,6 +262,38 @@ function relevantChange(before, after) {
   return strip(before) !== strip(after);
 }
 
+// An invoice raised in Xero (before the app, or directly in Xero) that is still owing: the job record
+// the app keeps for it, so it shows on the customer's account and can be paid in the app.
+// The lines are kept when they add up to Xero's total to the cent; otherwise one line carries the amount.
+function invoiceFromXero(i, cfg) {
+  const rate = Number(cfg && cfg.vatRate) || 15, vendor = vatVendor(cfg);
+  const total = round2(i.Total), sub = round2(i.SubTotal), tax = round2(i.TotalTax);
+  const vatOn = vendor && tax > 0;
+  const num = str(i.InvoiceNumber) || 'Xero invoice';
+  const lines = (i.LineItems || []).filter((l) => Number(l.LineAmount) || Number(l.UnitAmount));
+  const tries = [];
+  if (i.LineAmountTypes !== 'Inclusive' && lines.length) {
+    tries.push({ vat: vatOn, items: lines.map((l) => ({ description: str(l.Description) || num, qty: Number(l.Quantity) || 1, unitPrice: round4(l.UnitAmount), discount: Number(l.DiscountRate) || 0, note: '' })) });
+  }
+  tries.push({ vat: vatOn, items: [{ description: (lines.length === 1 && str(lines[0].Description)) || ('Invoice ' + num + ' (from Xero)'), qty: 1, unitPrice: vatOn ? sub : total, discount: 0, note: '' }] });
+  tries.push({ vat: false, items: [{ description: 'Invoice ' + num + ' (from Xero)', qty: 1, unitPrice: total, discount: 0, note: tax > 0 ? 'Includes VAT of R ' + tax.toFixed(2) + ' as invoiced in Xero' : '' }] });
+  const pick = tries.find((t) => docTotal(t.items, t.vat, rate) === total) || tries[tries.length - 1];
+  const date = xeroDate(i.DateString || i.Date), due = xeroDate(i.DueDateString || i.DueDate) || date;
+  const days = Math.max(0, Math.round((Date.parse(due) - Date.parse(date)) / 86400000)) || 0;
+  const first = str((pick.items[0] || {}).description).split('\n')[0];
+  return {
+    title: (first && !/^Invoice .* \(from Xero\)$/.test(first) ? first : 'Invoice from Xero').slice(0, 120),
+    description: 'Invoice ' + num + ' raised in Xero' + (str(i.Reference) ? ' — ref ' + str(i.Reference) : ''),
+    category: 'other', qty: 1, status: 'collected', source: 'Xero',
+    invoiced: true, invoiceNumber: num, invoiceGeneratedAt: date, invoicedAt: date, invoiceLineItems: pick.items, invoiceVatEnabled: pick.vat,
+    invoiceDueDays: days, invoiceTerms: '', quoteAmount: round2(pick.items.map(lineNet).reduce((a, b) => a + b, 0)),
+    orderDate: date, dueDate: due, collectedAt: date, createdAt: date, poNumber: str(i.Reference).slice(0, 60),
+    notes: '', attachmentIds: [], designerId: null, designerName: '', technicianId: null, technicianName: '',
+    jobNumber: num, fromXero: true, xeroInvoiceId: i.InvoiceID, xeroInvoiceStatus: i.Status, xeroAmountDue: round2(i.AmountDue),
+    xeroCreditedBefore: round2(i.AmountCredited) || 0,
+  };
+}
+
 // Turns a Xero error body into one readable line.
 function xeroErrorText(json, status) {
   if (!json) return 'HTTP ' + status;
@@ -274,5 +306,5 @@ function xeroErrorText(json, status) {
 module.exports = {
   round2, hashOf, docHash, vatSplit, docTotal, unitFor, xeroDate, addDays, hasInvoiceDoc, hasQuoteDoc, lineNet,
   contactPayload, customerFromContact, invoicePayload, quotePayload, quoteStatus, creditNotePayload,
-  paymentAccountFor, paymentPayload, receiptPlan, overpaymentPayload, relevantChange, xeroErrorText, repsOf,
+  paymentAccountFor, paymentPayload, receiptPlan, overpaymentPayload, relevantChange, xeroErrorText, repsOf, invoiceFromXero,
 };

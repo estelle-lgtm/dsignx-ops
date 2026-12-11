@@ -19,6 +19,7 @@ function fakeXero() {
     const page = Number(u.searchParams.get('page') || 1);
     if (p === '/TaxRates') return ok({ TaxRates: [{ Name: 'Standard Rate Sales', TaxType: 'OUTPUT', EffectiveRate: 15, ReportTaxType: 'OUTPUT', Status: 'ACTIVE' }, { Name: 'No VAT', TaxType: 'NONE', EffectiveRate: 0, Status: 'ACTIVE' }] });
     if (p === '/TrackingCategories') return ok({ TrackingCategories: [{ Name: 'Sales Rep', Status: 'ACTIVE', Options: [{ Name: 'Shanya', Status: 'ACTIVE' }] }] });
+    if (/^\/Contacts\/[\w-]+$/.test(p) && m === 'GET') return ok({ Contacts: X.contacts.filter((c) => c.ContactID === p.split('/')[2]) });
     if (p === '/Contacts' && m === 'GET') {
       const w = u.searchParams.get('where');
       if (w) { const n = /Name=="(.*)"/.exec(w)[1]; return ok({ Contacts: X.contacts.filter((c) => c.Name === n) }); }
@@ -282,4 +283,57 @@ test('a cash/card receipt on an invoice Xero shows as settled goes in as an over
   rec('4', 'd', 60, 'cash');
   await assert.rejects(xs.pushOne('receipts', '4'));
   assert.ok(/draft/.test(db.S['receipts/4'].xero.error));
+});
+
+test('invoices still owing in Xero come into the app with what was paid there', async () => {
+  const X = fakeXero();
+  const db = makeDb();
+  const xs = makeSync({ db, admin: { firestore: { FieldValue: {} } }, logger: { info() {}, warn() {}, error() {} }, clientId: () => 'id', clientSecret: () => 'sec', scopes: () => 's' });
+  db.S['config/business'] = { businessVatNumber: '4123', vatRate: 15, nextReceiptNumber: 900 };
+  db.S['xero/connection'] = { refreshToken: 'RT', tenantId: 'T1', tenantName: 'DsignX', linkedAt: '2026-11-21T00:00:00Z' };
+  db.S['customers/c1'] = { name: 'Kroon Motors', xeroContactId: 'XC-kroon' };
+  X.contacts.push({ ContactID: 'XC-new', Name: 'Old Customer', ContactStatus: 'ACTIVE', IsCustomer: true, Phones: [{ PhoneType: 'MOBILE', PhoneNumber: '0821234567' }] });
+  db.S['orders/mine'] = { invoiceNumber: 'DSX-INV0400', xeroInvoiceId: 'XI-app' };
+  X.invoices = [
+    // lines with VAT, part-paid in Xero
+    { InvoiceID: 'XI-a', InvoiceNumber: 'INV0003663', Type: 'ACCREC', Status: 'AUTHORISED', Contact: { ContactID: 'XC-kroon', Name: 'Kroon Motors' }, Date: '2026-09-03', DueDate: '2026-09-10', LineAmountTypes: 'Exclusive',
+      LineItems: [{ Description: 'Banner', Quantity: 2, UnitAmount: 100, LineAmount: 200 }], SubTotal: 200, TotalTax: 30, Total: 230, AmountDue: 130, AmountPaid: 100, AmountCredited: 0,
+      Payments: [{ PaymentID: 'XP-old', Date: '2026-09-05', Amount: 100, Reference: 'EFT' }] },
+    // opening balance with no VAT, new customer, part credited
+    { InvoiceID: 'XI-b', InvoiceNumber: 'JNL023', Type: 'ACCREC', Status: 'AUTHORISED', Contact: { ContactID: 'XC-new', Name: 'Old Customer' }, Date: '2026-02-28', DueDate: '2026-02-28', LineAmountTypes: 'NoTax',
+      LineItems: [{ Description: 'Opening balance', Quantity: 1, UnitAmount: 520, LineAmount: 520 }], SubTotal: 520, TotalTax: 0, Total: 520, AmountDue: 420, AmountPaid: 0, AmountCredited: 100 },
+    // per-line VAT rounding in Xero that the app's sum would not give → one line carries the amount
+    { InvoiceID: 'XI-c', InvoiceNumber: 'INV0003700', Type: 'ACCREC', Status: 'AUTHORISED', Contact: { ContactID: 'XC-kroon', Name: 'Kroon Motors' }, Date: '2026-09-04', DueDate: '2026-09-04', LineAmountTypes: 'Exclusive',
+      LineItems: [1, 2, 3].map((k) => ({ Description: 'Item ' + k, Quantity: 1, UnitAmount: 1.03, LineAmount: 1.03 })), SubTotal: 3.09, TotalTax: 0.45, Total: 3.54, AmountDue: 3.54, AmountPaid: 0, AmountCredited: 0 },
+    // already in the app / paid / draft → left alone
+    { InvoiceID: 'XI-app', InvoiceNumber: 'DSX-INV0400', Type: 'ACCREC', Status: 'AUTHORISED', AmountDue: 50, Total: 50 },
+    { InvoiceID: 'XI-paid', InvoiceNumber: 'INV0001', Type: 'ACCREC', Status: 'PAID', AmountDue: 0, Total: 50 },
+    { InvoiceID: 'XI-dr', InvoiceNumber: 'INV0002', Type: 'ACCREC', Status: 'DRAFT', AmountDue: 50, Total: 50 },
+  ];
+  const r = await xs.importOutstanding();
+  assert.strictEqual(r.imported, 3); assert.strictEqual(r.already, 1); assert.strictEqual(r.total, 553.54);
+  const a = db.S['orders/xinv_XI-a'];
+  assert.strictEqual(a.fromXero, true); assert.strictEqual(a.customerId, 'c1'); assert.strictEqual(a.status, 'collected');
+  assert.strictEqual(a.invoiceLineItems.length, 1); assert.strictEqual(a.invoiceLineItems[0].qty, 2); assert.strictEqual(a.invoiceVatEnabled, true); assert.strictEqual(a.invoiceDueDays, 7);
+  const paid = Object.keys(db.S).filter((k) => k.startsWith('receipts/')).map((k) => db.S[k]);
+  assert.strictEqual(paid.length, 1); assert.strictEqual(paid[0].amount, 100); assert.strictEqual(paid[0].xeroPaymentId, 'XP-old'); assert.strictEqual(paid[0].fromXero, true); assert.strictEqual(paid[0].orderId, 'xinv_XI-a');
+  const b = db.S['orders/xinv_XI-b'];
+  assert.strictEqual(b.invoiceVatEnabled, false); assert.strictEqual(b.xeroCreditedBefore, 100);
+  const nc = Object.keys(db.S).filter((k) => k.startsWith('customers/')).map((k) => db.S[k]).find((c) => c.xeroContactId === 'XC-new');
+  assert.ok(nc && nc.name === 'Old Customer'); assert.strictEqual(b.customerName, 'Old Customer');
+  const c = db.S['orders/xinv_XI-c'];
+  assert.strictEqual(c.invoiceLineItems.length, 1); assert.strictEqual(c.invoiceVatEnabled, false); assert.strictEqual(c.invoiceLineItems[0].unitPrice, 3.54);
+  assert.match(c.invoiceLineItems[0].note, /VAT of R 0.45/);
+  // never sent back to Xero
+  const before = X.calls.length;
+  await xs.pushOne('orders', 'xinv_XI-a'); await xs.pushOne('receipts', Object.keys(db.S).find((k) => k.startsWith('receipts/')).split('/')[1]);
+  assert.ok(!X.calls.slice(before).some((c2) => /^(POST|PUT)/.test(c2)), X.calls.slice(before).join(','));
+  // running again adds nothing
+  const r2 = await xs.importOutstanding();
+  assert.strictEqual(r2.imported, 0); assert.strictEqual(r2.already, 4);
+  // a cash receipt taken in the app on it goes to Xero as a payment
+  db.S['receipts/cash1'] = { number: 'DSX-R0999', orderId: 'xinv_XI-a', amount: 130, method: 'cash', date: '2099-01-01', kind: 'payment' };
+  db.S['config/business'].xeroPayCash = 'ACC-CASH';
+  await xs.pushOne('receipts', 'cash1');
+  assert.strictEqual(db.S['receipts/cash1'].xero.status, 'synced'); assert.strictEqual(X.payments[0].Invoice.InvoiceID, 'XI-a');
 });

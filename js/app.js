@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-09.71';
+import './platform.js?v=2026-12-11.72';
 
 (function(){
   "use strict";
@@ -2002,7 +2002,7 @@ import './platform.js?v=2026-12-09.71';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-09.71</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-11.72</span></div>' +
       '</div>'
     );
   }
@@ -2254,7 +2254,7 @@ import './platform.js?v=2026-12-09.71';
   }
   function salesInRange(from, to){
     return STATE.orders.filter(function(o){
-      if(!isSale(o)) return false;
+      if(!isSale(o) || o.fromXero) return false;
       var d = String(saleDate(o)).slice(0,10);
       return (!from || d >= from) && (!to || d <= to);
     });
@@ -2494,7 +2494,7 @@ import './platform.js?v=2026-12-09.71';
   }
 
   function issuedInvoices(){
-    return STATE.orders.filter(function(o){ return isSale(o) || (o.invoiceNumber && o.invoiceGeneratedAt); });
+    return STATE.orders.filter(function(o){ return !o.fromXero && (isSale(o) || (o.invoiceNumber && o.invoiceGeneratedAt)); });
   }
   function invoiceDateOf(o){ return String(o.invoiceGeneratedAt || o.invoicedAt || o.updatedAt || o.createdAt || todayIso()).slice(0,10); }
   function invoicesInRange(){
@@ -3007,6 +3007,10 @@ import './platform.js?v=2026-12-09.71';
     os.forEach(function(o){
       if(o.quoteOnly || !(hasInvoiceDoc(o) || isSale(o))) return;
       rows.push({date:invoiceDateOf(o), t:1, type:'Invoice', ref:o.invoiceNumber || jobNo(o.id), desc:(o.title||'Job')+(o.jobNumber?' ('+o.jobNumber+')':''), debit:invoiceGross(o), credit:0, orderId:o.id});
+    });
+    os.forEach(function(o){
+      var xc = xeroPriorCredit(o.id);
+      if(xc > 0.004) rows.push({date:invoiceDateOf(o), t:2, type:'Credit note', ref:'Xero', desc:((o.xeroInvoiceStatus==='VOIDED'||o.xeroInvoiceStatus==='DELETED')?'Voided in Xero — ':'Credited in Xero on ')+(o.invoiceNumber||'invoice'), debit:0, credit:xc, orderId:o.id});
     });
     (STATE.creditNotes||[]).forEach(function(cn){
       if(cn.voided || !(ids[cn.orderId] || cn.customerId===c.id)) return;
@@ -4023,7 +4027,8 @@ import './platform.js?v=2026-12-09.71';
       '<div class="overlay" data-action="close-modal-bg">' +
         '<div class="modal" role="dialog" aria-modal="true" aria-label="Invoice" style="max-width:680px;">' +
           '<div class="modal-head"><div><div class="jobno mono">'+escapeHtml(o.invoiceNumber)+'</div><h2>'+(vendor?'Tax invoice':'Invoice')+' for '+escapeHtml(o.customerName)+'</h2></div><button class="modal-close" data-action="close-invoice-modal" aria-label="Close">&times;</button></div>' +
-          '<div class="invoice-locked-note">&#128274; Issued '+fullDate(o.invoiceGeneratedAt)+' — this invoice can no longer be changed. To correct it, issue a credit note and, if needed, invoice the correct amount on a new job.</div>' +
+          (o.fromXero ? '<div class="invoice-locked-note">&#128274; Raised in Xero on '+fullDate(o.invoiceGeneratedAt)+' and brought into the app because it is still owing. Change it in Xero if needed; payments taken here go to Xero.'+(Number(o.xeroCreditedBefore)>0?' Already credited in Xero: '+money(o.xeroCreditedBefore)+'.':'')+'</div>'
+            : '<div class="invoice-locked-note">&#128274; Issued '+fullDate(o.invoiceGeneratedAt)+' — this invoice can no longer be changed. To correct it, issue a credit note and, if needed, invoice the correct amount on a new job.</div>') +
           '<div class="tbl-wrap"><table><thead><tr><th>Description</th><th>Qty</th><th>Unit price</th><th>Disc %</th><th>Line total</th></tr></thead><tbody>'+rows+'</tbody></table></div>' +
           '<div class="kv" style="justify-content:flex-end; margin-left:auto; max-width:260px; margin:12px 0 16px auto;">' +
             '<dt>Subtotal</dt><dd class="num">'+money(totals.subtotal)+'</dd>' +
@@ -4149,7 +4154,7 @@ import './platform.js?v=2026-12-09.71';
             '<button class="btn btn-sm" data-action="open-quote" data-id="'+o.id+'">'+(o.quoteNumber?'Edit quotation':'Generate quotation')+'</button>' +
           '</div>' +
           '<div class="field" style="display:flex; align-items:center; justify-content:space-between; background:var(--surface-2); border-radius:var(--radius-s); padding:10px 12px;">' +
-            '<span style="font-size:12.5px; color:var(--ink-soft);">'+(o.invoiceNumber && o.invoiceGeneratedAt ? ((isVatVendor()?'Tax invoice ':'Invoice ')+escapeHtml(o.invoiceNumber)+' &middot; '+(o.invoiceLineItems?o.invoiceLineItems.length:0)+' line item'+((o.invoiceLineItems&&o.invoiceLineItems.length===1)?'':'s')) : 'No invoice document yet')+'</span>' +
+            '<span style="font-size:12.5px; color:var(--ink-soft);">'+(o.invoiceNumber && o.invoiceGeneratedAt ? ((isVatVendor()?'Tax invoice ':'Invoice ')+escapeHtml(o.invoiceNumber)+(o.fromXero?' &middot; raised in Xero':'')+' &middot; '+(o.invoiceLineItems?o.invoiceLineItems.length:0)+' line item'+((o.invoiceLineItems&&o.invoiceLineItems.length===1)?'':'s')) : 'No invoice document yet')+'</span>' +
             '<button class="btn btn-sm" data-action="open-invoice" data-id="'+o.id+'">'+(hasInvoiceDoc(o)?'View invoice':'Generate tax invoice')+'</button>' +
           '</div>'
           )) +
@@ -4438,6 +4443,7 @@ import './platform.js?v=2026-12-09.71';
       else if(action==='cust-tx-pdf-save'){ if(STATE.custTxPreview) saveBlob(STATE.custTxPreview.blob, STATE.custTxPreview.filename); }
       else if(action==='cust-tx-close'){ closeCustTxPreview(); }
       else if(action==='xero-fix-round'){ xeroFixRound(); }
+      else if(action==='xero-import'){ if(isOwnerRole()) xeroImport(); }
       else if(action==='xero-skip-check'){ xeroSkipCheck(); }
       else if(action==='xero-skip-send'){ xeroSkipSend(); }
       else if(action==='xero-skip-one'){ if(STATE.xeroSkipped){ var sid = el.getAttribute('data-id'); if(el.checked) STATE.xeroSkipped.sel[sid] = true; else delete STATE.xeroSkipped.sel[sid]; render(); } }
@@ -6787,7 +6793,14 @@ import './platform.js?v=2026-12-09.71';
     return (STATE.creditNotes||[]).filter(function(c){ return c.orderId===orderId && !c.voided; })
       .sort(function(a,b){ return String(a.createdAt).localeCompare(String(b.createdAt)); });
   }
-  function orderCredited(orderId){ return round2(orderCredits(orderId).reduce(function(s,c){ return s + (Number(c.total)||0); }, 0)); }
+  function orderCredited(orderId){ return round2(orderCredits(orderId).reduce(function(s,c){ return s + (Number(c.total)||0); }, 0) + xeroPriorCredit(orderId)); }
+  // An invoice brought in from Xero may already have had a credit note applied there.
+  // One voided or deleted in Xero afterwards no longer counts as owing.
+  function xeroPriorCredit(orderId){
+    var o = STATE.orders.find(function(x){ return x.id===orderId; }); if(!o || !o.fromXero) return 0;
+    if(o.xeroInvoiceStatus==='VOIDED' || o.xeroInvoiceStatus==='DELETED') return round2(invoiceGross(o) - orderPaid(o.id));
+    return round2(Number(o.xeroCreditedBefore)||0);
+  }
   function orderCreditedExVat(orderId){ return round2(orderCredits(orderId).reduce(function(s,c){ return s + (Number(c.subtotal)||0); }, 0)); }
   function invoiceGross(o){
     if(hasInvoiceDoc(o)) return round2(invoiceTotals({items:o.invoiceLineItems, vatEnabled:!!o.invoiceVatEnabled && isVatVendor()}).total);
@@ -7357,7 +7370,7 @@ import './platform.js?v=2026-12-09.71';
       if(date > asAt) return null;
       var gross = invoiceGross(o);
       var paid = round2(STATE.receipts.filter(function(r){ return r.orderId===o.id && !r.voided && String(r.date) <= asAt; }).reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0));
-      var credit = round2((STATE.creditNotes||[]).filter(function(c){ return c.orderId===o.id && !c.voided && String(c.date) <= asAt; }).reduce(function(s,c){ return s + (Number(c.total)||0); }, 0));
+      var credit = round2((STATE.creditNotes||[]).filter(function(c){ return c.orderId===o.id && !c.voided && String(c.date) <= asAt; }).reduce(function(s,c){ return s + (Number(c.total)||0); }, 0) + xeroPriorCredit(o.id));
       var bal = round2(gross - paid - credit);
       if(!(bal > 0.004)) return null;
       var due = addDays(date, o.invoiceDueDays!=null ? Number(o.invoiceDueDays) : (Number(STATE.config.invoiceDueDays)||7));
@@ -9223,6 +9236,7 @@ import './platform.js?v=2026-12-09.71';
     var bits = [];
     bits.push((p.payments||0)+' payment'+(p.payments===1?'':'s')+' and '+((p.contacts||0)+(p.newCustomers||0))+' contact change'+(((p.contacts||0)+(p.newCustomers||0))===1?'':'s')+' read from Xero');
     bits.push((w.pushed||0)+' record'+(w.pushed===1?'':'s')+' sent to Xero'+(w.failed?' ('+w.failed+' not accepted)':''));
+    if(r.imported && r.imported.imported) bits.push(r.imported.imported+' outstanding invoice'+(r.imported.imported===1?'':'s')+' brought in from Xero ('+money(r.imported.total||0)+')'+(r.imported.more?' — more to come, press Sync now again':''));
     if(r.cleared) bits.push(r.cleared+' earlier Xero refusal'+(r.cleared===1?'':'s')+' cleared up (paid invoices, and receipts sent as overpayments)');
     if(rd.checked!=null) bits.push(rd.fixed ? rd.fixed+' invoice'+(rd.fixed===1?'':'s')+' corrected for rounding' : 'no rounding differences on unpaid invoices');
     if(rd.locked) bits.push(rd.locked+' paid invoice'+(rd.locked===1?' has':'s have')+' a rounding difference Xero won’t let us change');
@@ -9285,7 +9299,7 @@ import './platform.js?v=2026-12-09.71';
           '<div class="tbl-wrap"><table><tbody>'+iss.locked.slice(0,25).map(function(it){
             return '<tr><td>'+it.k.label+'</td><td>'+escapeHtml(it.k.name(it.d)||'')+'</td><td>'+escapeHtml(it.s.note||'')+'</td><td style="text-align:right;"><button class="btn btn-ghost btn-sm" data-action="xero-retry" data-coll="'+it.k.coll+'" data-id="'+escapeHtml(it.d.id)+'"'+(busy?' disabled':'')+'>Retry</button></td></tr>';
           }).join('')+'</tbody></table></div>' : '') +
-        renderXeroSkipped() + renderXeroRounding()
+        renderXeroSkipped() + renderXeroImport() + renderXeroRounding()
       : '') +
     '</div>';
   }
@@ -9345,6 +9359,29 @@ import './platform.js?v=2026-12-09.71';
     if(fr.locked.length) html += '<div class="hint">Xero does not let an invoice with a payment change. For these, the cent stays in Xero (or adjust it there by hand):</div><div class="tbl-wrap"><table><tbody>'+fr.locked.map(row).join('')+'</tbody></table></div>';
     if(fr.failed.length) html += '<div class="tbl-wrap"><table><tbody>'+fr.failed.map(row).join('')+'</tbody></table></div>';
     return html;
+  }
+  // Invoices still owing in Xero that the app does not have (mostly from before the app).
+  function renderXeroImport(){
+    var r = STATE.xeroImport, busy = STATE.xeroBusy;
+    var n = STATE.orders.filter(function(o){ return o.fromXero; });
+    var owing = round2(n.reduce(function(sum, o){ var b = payStatus(o).balance; return sum + (b > 0 ? b : 0); }, 0));
+    var html = '<div class="section-label" style="margin-top:14px;">Amounts still owing from Xero</div>' +
+      '<p class="hint" style="margin-top:0;">Brings every invoice that is still unpaid in Xero but not in the app (mostly from before the app) onto the customer’s account here, with what was already paid or credited in Xero. They can then be paid in the app (cash/card goes to Xero as usual), and EFTs recorded in Xero come through to the app. Sync now does this too.</p>' +
+      (n.length ? '<div class="hint" style="margin:0 0 8px;">'+n.length+' invoice'+(n.length===1?'':'s')+' from Xero in the app &middot; <strong>'+money(owing)+'</strong> still owing on them</div>' : '') +
+      '<button class="btn btn-sm" data-action="xero-import"'+(busy?' disabled':'')+'>'+(busy==='import'?'Reading Xero… (up to a minute)':'Bring in outstanding Xero invoices')+'</button>';
+    if(r){
+      html += '<div class="hint" style="margin-top:8px;">Checked '+(r.checked||0)+' unpaid invoices in Xero &middot; <strong>'+(r.imported||0)+' brought in</strong>'+(r.total?' ('+money(r.total)+' owing)':'')+' &middot; '+(r.already||0)+' already in the app' +
+        (r.more ? ' &middot; <strong>'+r.more+' still to do — press the button again</strong>' : '') +
+        (r.failed && r.failed.length ? ' &middot; <span style="color:var(--critical);">'+r.failed.length+' could not be read: '+escapeHtml(r.failed.slice(0,5).map(function(f){ return f.number+' ('+f.error+')'; }).join('; '))+'</span>' : '') + '</div>';
+    }
+    return html;
+  }
+  function xeroImport(){
+    STATE.xeroBusy = 'import'; render();
+    xeroCall('importOutstanding').then(function(r){ STATE.xeroBusy = ''; STATE.xeroImport = r || {}; render(); toast((r.imported||0)+' invoice(s) brought in from Xero'+(r.more?' — press again for the rest':'')); })
+      .catch(function(e){ STATE.xeroBusy = ''; render();
+        if(/deadline|timeout/i.test(String(e && (e.code||e.message)))){ toast('Still reading Xero — press the button again in a minute for the rest'); return; }
+        toast('Xero: '+xeroErr(e)); });
   }
   function xeroFixRound(){
     STATE.xeroBusy = 'fixRound'; render();

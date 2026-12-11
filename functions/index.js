@@ -374,6 +374,7 @@ exports.xeroAdmin = onCall(xeroOpts, async (req) => {
       return { xero: d.xero || null, xeroInv: d.xeroInv || null, xeroQuote: d.xeroQuote || null };
     }
     if (action === 'fixRounding') return xsync.fixRounding();
+    if (action === 'importOutstanding') return xsync.importOutstanding(Date.now() + 50000);
     if (action === 'skippedReceipts') return xsync.skippedReceipts();
     if (action === 'sendSkipped') {
       const ids = Array.isArray(req.data.ids) ? req.data.ids.filter((x) => /^[\w-]{1,80}$/.test(String(x))).map(String) : [];

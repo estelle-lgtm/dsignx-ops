@@ -162,6 +162,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
   /* ---------------- invoices & quotes ---------------- */
   async function pushInvoice(ref, o, cfg, ctx0, force) {
     if (!X.hasInvoiceDoc(o)) return;
+    if (o.fromXero) { if (!o.xeroInv || o.xeroInv.status !== 'synced') await ref.set(stamp('xeroInv', 'synced', { note: 'Raised in Xero' }), { merge: true }); return; }
     try {
       const ctx = Object.assign({}, ctx0, { contactId: await contactIdForOrder(o) });
       const payload = X.invoicePayload(o, cfg, ctx);
@@ -711,7 +712,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     const cfg = await cfgOf(); const ctx = await meta(cfg);
     const rate = Number(cfg.vatRate) || 15, vendor = !!String(cfg.businessVatNumber || '').trim();
     const os = await db.collection('orders').get();
-    const mine = os.docs.filter((d) => { const o = d.data(); return o.xeroInvoiceId && X.hasInvoiceDoc(o); });
+    const mine = os.docs.filter((d) => { const o = d.data(); return o.xeroInvoiceId && X.hasInvoiceDoc(o) && !o.fromXero; });
     const byId = {}; mine.forEach((d) => { byId[d.data().xeroInvoiceId] = d; });
     const ids = Object.keys(byId); const out = { checked: 0, fixed: [], locked: [], failed: [] };
     for (let i = 0; i < ids.length; i += 40) {
@@ -762,6 +763,83 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     return n;
   }
   var SETTLED_RE = /Authorised documents|exceeds the amount outstanding/i;
+  /* ---------------- invoices still owing in Xero that the app does not have ---------------- */
+  // Invoices raised in Xero (mostly from before the app) that are still unpaid come into the app as jobs
+  // marked "from Xero", on the right customer, with what was already paid or credited in Xero. Payments
+  // later recorded in Xero (EFT) then reach them through the normal pull; cash/card paid in the app go to Xero.
+  async function customerForContact(contact, started) {
+    const cid = contact && contact.ContactID; if (!cid) return null;
+    const ex = await db.collection('customers').where('xeroContactId', '==', cid).limit(1).get();
+    if (!ex.empty) return { id: ex.docs[0].id, c: ex.docs[0].data() };
+    const full = ((await api('GET', '/Contacts/' + cid)).Contacts || [])[0] || contact;
+    const fields = X.customerFromContact(full);
+    if (!fields.name) return null;
+    const byName = await db.collection('customers').where('name', '==', fields.name).limit(1).get();
+    if (!byName.empty) { await byName.docs[0].ref.set({ xeroContactId: cid }, { merge: true }); return { id: byName.docs[0].id, c: byName.docs[0].data() }; }
+    const rec = Object.assign({ type: fields.vatNumber || fields.regNumber ? 'business' : 'individual', notes: '', contacts: [], deliverySame: fields.deliverySame !== false,
+      createdAt: started.slice(0, 10), updatedAt: started.slice(0, 10), createdById: 'xero', createdByName: 'Xero', xeroContactId: cid }, fields);
+    rec.xero = { status: 'synced', at: started, hash: X.hashOf(X.contactPayload(rec)), error: '' };
+    const ref = await db.collection('customers').add(rec);
+    return { id: ref.id, c: rec };
+  }
+  async function importOutstanding(untilMs) {
+    const conn = await connection();
+    if (!conn || !conn.refreshToken || !conn.linkedAt) return { skipped: true };
+    const cfg = await cfgOf();
+    const started = new Date().toISOString();
+    const out = { checked: 0, imported: 0, already: 0, payments: 0, total: 0, more: 0, failed: [] };
+    const list = await pageAll('/Invoices?Statuses=AUTHORISED&where=' + encodeURIComponent('Type=="ACCREC"'), 'Invoices');
+    for (const i of list) {
+      if (i.Type !== 'ACCREC' || i.Status !== 'AUTHORISED' || !(Number(i.AmountDue) > 0)) continue;
+      out.checked++;
+      const docRef = db.doc('orders/xinv_' + i.InvoiceID);
+      const [own, mineById, mineByNo] = await Promise.all([
+        docRef.get(),
+        db.collection('orders').where('xeroInvoiceId', '==', i.InvoiceID).limit(1).get(),
+        i.InvoiceNumber ? db.collection('orders').where('invoiceNumber', '==', i.InvoiceNumber).limit(1).get() : Promise.resolve({ empty: true }),
+      ]);
+      if (own.exists || !mineById.empty || !mineByNo.empty) { out.already++; continue; }
+      if (untilMs && Date.now() > untilMs) { out.more++; continue; }
+      try {
+        let inv = i;
+        if (!(i.LineItems || []).length || ((Number(i.AmountPaid) > 0) && !Array.isArray(i.Payments))) inv = ((await api('GET', '/Invoices/' + i.InvoiceID)).Invoices || [])[0] || i;
+        const cust = await customerForContact(inv.Contact, started);
+        const o = Object.assign(X.invoiceFromXero(inv, cfg), {
+          customerId: cust ? cust.id : null, customerName: (cust && cust.c.name) || (inv.Contact && inv.Contact.Name) || '', phone: (cust && cust.c.phone) || '',
+          updatedAt: started.slice(0, 10), xeroImportedAt: started, xeroInv: { status: 'synced', at: started, error: '', note: 'Raised in Xero' },
+        });
+        await docRef.set(o);
+        // what was already paid in Xero, as receipts marked "from Xero" (never sent back)
+        const pays = (inv.Payments || []).filter((p) => p.PaymentID && Number(p.Amount) > 0);
+        let paidSeen = 0;
+        for (const p of pays) {
+          paidSeen = X.round2(paidSeen + Number(p.Amount));
+          const ex = await db.collection('receipts').where('xeroPaymentId', '==', p.PaymentID).limit(1).get();
+          if (!ex.empty) { await ex.docs[0].ref.set({ orderId: docRef.id, invoiceNumber: o.invoiceNumber }, { merge: true }); continue; }
+          await addXeroReceipt(docRef.id, o, X.xeroDate(p.Date), X.round2(p.Amount), p.PaymentID, 'Paid in Xero' + (p.Reference ? ' — ' + p.Reference : ''), started);
+          out.payments++;
+        }
+        const rest = X.round2((Number(inv.AmountPaid) || 0) - paidSeen);
+        if (rest > 0.004) { await addXeroReceipt(docRef.id, o, o.invoiceGeneratedAt, rest, 'prior-' + i.InvoiceID, 'Paid in Xero before the app', started); out.payments++; }
+        out.imported++; out.total = X.round2(out.total + Number(i.AmountDue));
+      } catch (e) {
+        out.failed.push({ number: i.InvoiceNumber || '', error: e.message });
+        if (e.kind === 'rate' || e.kind === 'auth') break;
+      }
+    }
+    await connRef.set({ lastImport: { at: started, result: out } }, { merge: true });
+    return out;
+  }
+  async function addXeroReceipt(orderId, o, date, amount, paymentId, note, started) {
+    const n = await nextReceiptNumber();
+    await db.collection('receipts').add({
+      number: 'DSX-R' + String(n).padStart(4, '0'), date: date || started.slice(0, 10), createdAt: started, amount, method: 'eft',
+      orderId, jobNumber: '', jobTitle: o.title || '', invoiceNumber: o.invoiceNumber || '', kind: 'payment',
+      customerId: o.customerId || null, customerName: o.customerName || '', phone: o.phone || '',
+      note: note.slice(0, 300), receivedBy: 'Xero', receivedById: 'xero', voided: false, cashupDate: null, fromXero: true, xeroPaymentId: paymentId,
+      xero: { status: 'synced', at: started },
+    });
+  }
   /* ---------------- manual "Sync now" from Settings ---------------- */
   // Reads what changed in Xero, sends what the app has not sent yet (for up to about 40 seconds, so the
   // screen gets an answer), corrects rounding differences on unpaid invoices, and reports what is left.
@@ -783,6 +861,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     try { res.pull = await pull(); } catch (e) { res.pullError = e.message; if (e.kind === 'auth' || e.kind === 'notconnected') throw e; }
     try { res.cleared = await retryLockedErrors(started + 15000); } catch (e) { res.clearError = e.message; }
     try { res.sweep = await sweep(500, started + 30000); } catch (e) { res.sweepError = e.message; }
+    try { const im = await importOutstanding(started + 40000); res.imported = { imported: im.imported || 0, total: im.total || 0, more: im.more || 0, failed: (im.failed || []).length }; } catch (e) { res.importError = e.message; }
     try { const fr = await fixRounding(12, started + 50000); res.rounding = { checked: fr.checked, fixed: fr.fixed.length, locked: fr.locked.length, failed: fr.failed.length, more: fr.more || 0 }; } catch (e) { res.roundingError = e.message; }
     try { res.left = await waitingCounts(); } catch (e) { /* counts are only for the screen */ }
     res.seconds = Math.round((Date.now() - started) / 1000);
@@ -790,7 +869,7 @@ function makeSync({ db, admin, logger, clientId, clientSecret, scopes }) {
     return res;
   }
 
-  return { api, pushOne, sweep, pull, syncAll, fixRounding, skippedReceipts, sendSkipped, linkExisting, authUrl, finishConnect, disconnect, accounts, status, connection };
+  return { api, pushOne, sweep, pull, syncAll, importOutstanding, fixRounding, skippedReceipts, sendSkipped, linkExisting, authUrl, finishConnect, disconnect, accounts, status, connection };
 }
 
 module.exports = { makeSync };
