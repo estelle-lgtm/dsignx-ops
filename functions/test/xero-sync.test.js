@@ -337,3 +337,34 @@ test('invoices still owing in Xero come into the app with what was paid there', 
   await xs.pushOne('receipts', 'cash1');
   assert.strictEqual(db.S['receipts/cash1'].xero.status, 'synced'); assert.strictEqual(X.payments[0].Invoice.InvoiceID, 'XI-a');
 });
+
+test('named Xero invoices: brought in with overpayment-settled amounts left open, payments added to ones the app has', async () => {
+  const X = fakeXero();
+  const db = makeDb();
+  const xs = makeSync({ db, admin: { firestore: { FieldValue: {} } }, logger: { info() {}, warn() {}, error() {} }, clientId: () => 'id', clientSecret: () => 'sec', scopes: () => 's' });
+  db.S['config/business'] = { businessVatNumber: '4123', vatRate: 15, nextReceiptNumber: 700 };
+  db.S['xero/connection'] = { refreshToken: 'RT', tenantId: 'T1', tenantName: 'DsignX', linkedAt: '2026-11-21T00:00:00Z' };
+  db.S['customers/c1'] = { name: 'Kroon Motors', xeroContactId: 'XC-kroon' };
+  db.S['orders/j91'] = { customerId: 'c1', invoiceNumber: 'DSX-INV0091', xeroInvoiceId: 'XI-91' };
+  X.invoices = [
+    { InvoiceID: 'XI-98', InvoiceNumber: 'INV0003698', Type: 'ACCREC', Status: 'PAID', Contact: { ContactID: 'XC-kroon', Name: 'Kroon Motors' }, Date: '2026-09-09', DueDate: '2026-09-09', LineAmountTypes: 'Exclusive',
+      LineItems: [{ Description: 'Signs', Quantity: 1, UnitAmount: 1000, LineAmount: 1000 }], SubTotal: 1000, TotalTax: 150, Total: 1150, AmountDue: 0, AmountPaid: 150, AmountCredited: 1000,
+      Payments: [{ PaymentID: 'XP-98', Date: '2026-09-10', Amount: 150 }], Overpayments: [{ OverpaymentID: 'XO-1', AppliedAmount: 1000 }] },
+    { InvoiceID: 'XI-91', InvoiceNumber: 'DSX-INV0091', Type: 'ACCREC', Status: 'PAID', AmountDue: 0, AmountPaid: 300, AmountCredited: 0, Total: 300, Payments: [{ PaymentID: 'XP-91', Date: '2026-10-28', Amount: 300 }] },
+    { InvoiceID: 'XI-dr', InvoiceNumber: 'INV0009', Type: 'ACCREC', Status: 'DRAFT', Total: 10 },
+  ];
+  const r = await xs.importInvoices(['INV0003698', 'DSX-INV0091', 'INV0009', 'NOPE']);
+  const by = {}; r.items.forEach((x) => { by[x.number] = x.result; });
+  assert.match(by.INV0003698, /Brought in with 1 Xero payment .*1000\.00 paid in Xero from an overpayment/);
+  assert.match(by['DSX-INV0091'], /1 Xero payment added/);
+  assert.match(by.INV0009, /draft/); assert.match(by.NOPE, /Not found/);
+  const o = db.S['orders/xinv_XI-98'];
+  assert.strictEqual(o.xeroCreditedBefore, 0); assert.strictEqual(o.fromXero, true);
+  const recs = Object.keys(db.S).filter((k) => k.startsWith('receipts/')).map((k) => db.S[k]);
+  assert.strictEqual(recs.length, 2);
+  assert.ok(recs.some((x) => x.orderId === 'j91' && x.amount === 300 && x.xeroPaymentId === 'XP-91'));
+  // again: nothing doubled
+  const r2 = await xs.importInvoices(['INV0003698', 'DSX-INV0091']);
+  assert.ok(r2.items.every((x) => /nothing to add/.test(x.result)), JSON.stringify(r2));
+  assert.strictEqual(Object.keys(db.S).filter((k) => k.startsWith('receipts/')).length, 2);
+});

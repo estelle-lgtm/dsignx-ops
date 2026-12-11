@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-11.72';
+import './platform.js?v=2026-12-11.73';
 
 (function(){
   "use strict";
@@ -2002,7 +2002,7 @@ import './platform.js?v=2026-12-11.72';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-11.72</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-11.73</span></div>' +
       '</div>'
     );
   }
@@ -4444,6 +4444,7 @@ import './platform.js?v=2026-12-11.72';
       else if(action==='cust-tx-close'){ closeCustTxPreview(); }
       else if(action==='xero-fix-round'){ xeroFixRound(); }
       else if(action==='xero-import'){ if(isOwnerRole()) xeroImport(); }
+      else if(action==='xero-import-nos'){ if(isOwnerRole()) xeroImportNos(); }
       else if(action==='xero-skip-check'){ xeroSkipCheck(); }
       else if(action==='xero-skip-send'){ xeroSkipSend(); }
       else if(action==='xero-skip-one'){ if(STATE.xeroSkipped){ var sid = el.getAttribute('data-id'); if(el.checked) STATE.xeroSkipped.sel[sid] = true; else delete STATE.xeroSkipped.sel[sid]; render(); } }
@@ -9374,7 +9375,22 @@ import './platform.js?v=2026-12-11.72';
         (r.more ? ' &middot; <strong>'+r.more+' still to do — press the button again</strong>' : '') +
         (r.failed && r.failed.length ? ' &middot; <span style="color:var(--critical);">'+r.failed.length+' could not be read: '+escapeHtml(r.failed.slice(0,5).map(function(f){ return f.number+' ('+f.error+')'; }).join('; '))+'</span>' : '') + '</div>';
     }
+    // specific invoices, paid or not — to line a customer's account up with Xero
+    html += '<div style="margin-top:12px;"><label class="hint" for="xeroImportNos" style="display:block; margin-bottom:4px;">Specific Xero invoices (paid or not): brings them in, or adds their Xero payments if the app already has them. Separate numbers with commas.</label>' +
+      '<div style="display:flex; gap:6px; flex-wrap:wrap;"><input type="text" id="xeroImportNos" placeholder="e.g. INV0003666, INV0003698" style="flex:1; min-width:220px;" value="'+escapeHtml(STATE.xeroImportNos||'')+'">' +
+      '<button class="btn btn-sm" data-action="xero-import-nos"'+(busy?' disabled':'')+'>'+(busy==='importNos'?'Reading Xero…':'Bring in')+'</button></div></div>';
+    var rn = STATE.xeroImportNosResult;
+    if(rn && rn.items) html += '<ul class="hint" style="margin:6px 0 0; padding-left:18px;">'+rn.items.map(function(x){ return '<li><strong>'+escapeHtml(x.number)+'</strong> — '+escapeHtml(x.result||'')+'</li>'; }).join('')+'</ul>';
     return html;
+  }
+  function xeroImportNos(){
+    var el = document.getElementById('xeroImportNos'); var txt = el ? el.value : (STATE.xeroImportNos||'');
+    STATE.xeroImportNos = txt;
+    var nos = String(txt).split(/[,;\s]+/).map(function(x){ return x.trim(); }).filter(Boolean);
+    if(!nos.length){ toast('Type one or more Xero invoice numbers'); return; }
+    STATE.xeroBusy = 'importNos'; render();
+    xeroCall('importInvoices', {numbers:nos}).then(function(r){ STATE.xeroBusy = ''; STATE.xeroImportNosResult = r || {items:[]}; render(); toast('Done — see the result under the box'); })
+      .catch(function(e){ STATE.xeroBusy = ''; render(); toast('Xero: '+xeroErr(e)); });
   }
   function xeroImport(){
     STATE.xeroBusy = 'import'; render();
