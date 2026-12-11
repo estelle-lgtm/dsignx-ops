@@ -1,5 +1,5 @@
 /* DsignX Ops — application script (loaded as an ES module so it runs after platform.js is ready). */
-import './platform.js?v=2026-12-11.73';
+import './platform.js?v=2026-12-11.74';
 
 (function(){
   "use strict";
@@ -1924,6 +1924,7 @@ import './platform.js?v=2026-12-11.73';
       (STATE.quoteModalOrderId && canAccess('quotes') ? renderQuoteModal() : '') +
       (STATE.invoiceModalOrderId && canAccess('quotes') ? renderInvoiceModal() : '') +
       (STATE.receiptForm && !isTechnician() ? renderReceiptModal() : '') +
+      (STATE.multiReceipt && !isTechnician() ? renderMultiReceiptModal() : '') +
       (STATE.creditForm && isOwnerRole() ? renderCreditModal() : '') +
       (STATE.msgForm ? renderMsgForm() : '') +
       (STATE.allocForm && isOwnerRole() ? renderAllocModal() : '');
@@ -2002,7 +2003,7 @@ import './platform.js?v=2026-12-11.73';
         '<div class="brand"><div class="brand-mark"><img src="'+LOGO_MARK_DATA_URL+'" alt="DsignX"></div><div class="brand-text"><div class="name">DsignX</div><div class="tag">Ops</div></div></div>' +
         '<ul class="navlist">' + items + '</ul>' +
         viewerPill +
-        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-11.73</span></div>' +
+        '<div class="sidebar-foot">Signage &middot; printing &middot; sublimation<br>Kroonstad, South Africa<br><span style="opacity:.6;">Version 2026-12-11.74</span></div>' +
       '</div>'
     );
   }
@@ -3059,6 +3060,23 @@ import './platform.js?v=2026-12-11.73';
     cur.preset = r; STATE.custTx = cur; render();
   }
   function balLabel(n){ return Math.abs(n) < 0.005 ? money(0) : (n > 0 ? money(n) : money(-n)+' CR'); }
+  function renderCustomerOutstanding(c){
+    if(isTechnician()) return '';
+    var list = outstandingInvoicesOf(c); if(!list.length) return '';
+    var total = round2(list.reduce(function(s,o){ return s + payStatus(o).balance; }, 0));
+    var ids = list.map(function(o){ return o.id; }).join(',');
+    var rows = list.map(function(o){
+      var st = payStatus(o);
+      return '<tr class="row-btn" data-action="open-order" data-id="'+o.id+'"><td>'+shortDate(invoiceDateOf(o))+'</td><td class="mono">'+escapeHtml(o.invoiceNumber||jobNo(o.id))+(o.fromXero?' <span class="hint" style="margin:0;">(Xero)</span>':'')+'</td><td>'+escapeHtml(o.title||'')+'</td>' +
+        '<td class="num">'+money(invoiceGross(o))+'</td><td class="num"><strong>'+money(st.balance)+'</strong></td>' +
+        '<td style="text-align:right;"><button class="btn btn-sm" data-action="receipt-new" data-id="'+o.id+'">Receive payment</button></td></tr>';
+    }).join('');
+    return '<div class="panel">' +
+      '<div class="panel-head"><h2>Outstanding invoices</h2><div style="display:flex; gap:6px; align-items:center;"><span class="hint" style="margin:0;">'+list.length+' unpaid &middot; <strong>'+money(total)+'</strong></span>' +
+        (list.length > 1 ? '<button class="btn btn-sm btn-primary" data-action="mr-open" data-ids="'+ids+'">Receive payment on several</button>' : '') + '</div></div>' +
+      '<div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Invoice</th><th>Description</th><th class="num">Total</th><th class="num">Owing</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>' +
+    '</div>';
+  }
   function renderCustomerTransactions(c){
     var d = customerTxData(c), pr = (STATE.custTx||{}).preset || (d.from||d.to ? '' : 'all');
     var chip = function(k, l){ return '<button class="chip-toggle'+(pr===k?' active':'')+'" data-action="cust-tx-range" data-r="'+k+'">'+l+'</button>'; };
@@ -3256,6 +3274,7 @@ import './platform.js?v=2026-12-11.73';
             '</dl>' +
             '<div class="tbl-wrap"><table><thead><tr><th>Job</th><th>Status</th><th>Quote</th><th>Logged</th></tr></thead><tbody>'+hist+'</tbody></table></div>' +
           '</div>';
+        detail += renderCustomerOutstanding(c);
         detail += renderCustomerTransactions(c);
       }
     }
@@ -4531,7 +4550,7 @@ import './platform.js?v=2026-12-11.73';
         render();
       }
       else if(action==='close-order'){ STATE.openOrderId = null; render(); }
-      else if(action==='close-modal-bg'){ if(e.target===el && STATE.newQuoteOpen){ STATE.newQuoteOpen = false; STATE.newQuotePrefill = null; render(); } else if(e.target===el && STATE.receiptForm){ STATE.receiptForm = null; render(); } else if(e.target===el && STATE.creditForm){ STATE.creditForm = null; render(); } else if(e.target===el && STATE.msgForm){ STATE.msgForm = null; render(); } else if(e.target===el && STATE.allocForm){ STATE.allocForm = null; render(); } else if(e.target===el){ STATE.openOrderId=null; STATE.newOrderOpen=false; STATE.newOrderPrefill=null; STATE.newTeamOpen=false; STATE.quoteModalOrderId=null; STATE.quoteDraft=null; STATE.invoiceModalOrderId=null; STATE.invoiceDraft=null; render(); } }
+      else if(action==='close-modal-bg'){ if(e.target===el && STATE.newQuoteOpen){ STATE.newQuoteOpen = false; STATE.newQuotePrefill = null; render(); } else if(e.target===el && STATE.receiptForm){ STATE.receiptForm = null; render(); } else if(e.target===el && STATE.multiReceipt){ STATE.multiReceipt = null; render(); } else if(e.target===el && STATE.creditForm){ STATE.creditForm = null; render(); } else if(e.target===el && STATE.msgForm){ STATE.msgForm = null; render(); } else if(e.target===el && STATE.allocForm){ STATE.allocForm = null; render(); } else if(e.target===el){ STATE.openOrderId=null; STATE.newOrderOpen=false; STATE.newOrderPrefill=null; STATE.newTeamOpen=false; STATE.quoteModalOrderId=null; STATE.quoteDraft=null; STATE.invoiceModalOrderId=null; STATE.invoiceDraft=null; render(); } }
       else if(action==='open-add-team'){ if(isOwnerRole()){ STATE.newTeamOpen = true; render(); } }
       else if(action==='close-new-team'){ STATE.newTeamOpen = false; render(); }
       else if(action==='submit-new-team'){ submitNewTeamMember(); }
@@ -4659,6 +4678,13 @@ import './platform.js?v=2026-12-11.73';
       else if(action==='receipt-new'){ openReceiptForm(el.getAttribute('data-id')); }
       else if(action==='receipt-method' && STATE.receiptForm){ STATE.receiptForm.method = el.getAttribute('data-m'); render(); }
       else if(action==='receipt-save'){ saveReceipt(); }
+      else if(action==='mr-open'){ if(e.preventDefault) e.preventDefault(); if(!isTechnician()){ var ids = String(el.getAttribute('data-ids')||'').split(',').filter(Boolean); openMultiReceipt(ids, el.getAttribute('data-pre')||''); } }
+      else if(action==='mr-method' && STATE.multiReceipt){ STATE.multiReceipt.method = el.getAttribute('data-m'); render(); }
+      else if(action==='mr-fill' && STATE.multiReceipt){ mrFill(); mrRefresh(); }
+      else if(action==='mr-save'){ saveMultiReceipt(); }
+      else if(action==='mr-close'){ STATE.multiReceipt = null; render(); }
+      else if(action==='mr-pdf'){ downloadMultiReceipt(); }
+      else if(action==='mr-wa'){ sendMultiReceiptWhatsapp(); }
       else if(action==='receipt-close'){ STATE.receiptForm = null; render(); }
       else if(action==='receipt-pdf'){ downloadReceipt(el.getAttribute('data-id')); }
       else if(action==='rp-view'){ viewReceipt(el.getAttribute('data-id')); }
@@ -4787,6 +4813,7 @@ import './platform.js?v=2026-12-11.73';
       if(e.target.id==='inviteMsg'){ STATE.inviteDraftText = e.target.value; }
       var pfk = e.target.getAttribute && e.target.getAttribute('data-pf'); if(pfk && STATE.productForm){ STATE.productForm[pfk] = e.target.value; }
       var rfk = e.target.getAttribute && e.target.getAttribute('data-rf'); if(rfk && STATE.receiptForm){ STATE.receiptForm[rfk] = e.target.value; }
+      if(STATE.multiReceipt && e.target.getAttribute && e.target.getAttribute('data-mr')){ onMultiReceiptInput(e.target); }
       if(STATE.creditForm && e.target.getAttribute && (e.target.getAttribute('data-cnf') || e.target.getAttribute('data-cnr'))){ onCreditInput(e.target); }
       var denk = e.target.getAttribute && e.target.getAttribute('data-den'); if(denk){ onDenomInput(denk, e.target.value); }
       var cuk = e.target.getAttribute && e.target.getAttribute('data-cu'); if(cuk && STATE.cashupForm){ STATE.cashupForm[cuk] = e.target.value; refreshCashupTotals(); }
@@ -5659,7 +5686,8 @@ import './platform.js?v=2026-12-11.73';
     font('normal', 8.8); color(GREY); if(r.phone) doc.text(String(r.phone), L, 72);
 
     var bx = 115.5, by = 46;
-    var info = [['Receipt Number', r.number, true], ['Date', fullDate(r.date)], ['Payment Method', methodLabel(r.method)], ['Job Number', r.jobNumber||'']];
+    var info = [['Receipt Number', r.number, true], ['Date', fullDate(r.date)], ['Payment Method', methodLabel(r.method)]];
+    if(!r.parts) info.push(['Job Number', r.jobNumber||'']);
     if(r.invoiceNumber) info.push(['Invoice Number', r.invoiceNumber]);
     var boxH = 8 + info.length*4.7;
     doc.setFillColor(PANEL[0],PANEL[1],PANEL[2]); doc.rect(bx, by, R-bx, boxH, 'F');
@@ -5671,6 +5699,14 @@ import './platform.js?v=2026-12-11.73';
     doc.setFillColor(MAROON[0],MAROON[1],MAROON[2]); doc.rect(L, y, W, 9, 'F');
     font('bold', 7.6); doc.setTextColor(255,255,255); doc.text('DESCRIPTION', L+2, y+5.8); doc.text('AMOUNT '+(cfg.currency||'ZAR'), R-2, y+5.8, {align:'right'});
     y += 15;
+    if(r.parts){
+      font('normal', 9); color(INK);
+      r.parts.forEach(function(p){
+        var pd = p.kind==='onaccount' ? 'Kept on account — not yet allocated to an invoice' : ('Payment on invoice '+(p.invoiceNumber||p.jobNumber||'')+(p.jobTitle?(' — '+p.jobTitle):''));
+        var pl = doc.splitTextToSize(pd + '  ('+p.number+')', 130); doc.text(pl, L+2, y); doc.text(pdfNum(p.amount), R-2, y, {align:'right'}); y += pl.length*4.2 + 1.5;
+      });
+      y += 0.5;
+    } else {
     var desc = r.kind==='onaccount'
       ? ('Payment received on account — not yet allocated to an invoice'+(r.bankReference?(' (ref '+r.bankReference+')'):''))
       : r.method==='alloc'
@@ -5681,12 +5717,13 @@ import './platform.js?v=2026-12-11.73';
     font('normal', 9); color(INK);
     var dl = doc.splitTextToSize(desc, 130); doc.text(dl, L+2, y); doc.text(pdfNum(r.amount), R-2, y, {align:'right'});
     y += dl.length*4.2 + 2;
+    }
     if(r.note){ font('normal', 8.4); color(GREY); var nl = doc.splitTextToSize(r.note, 130); doc.text(nl, L+2, y); y += nl.length*3.9; }
     doc.setDrawColor(RULE[0],RULE[1],RULE[2]); doc.setLineWidth(0.2); doc.line(L, y+1, R, y+1);
     y += 9;
 
     var lx = 158, vx = R-1.5;
-    var due = round2(orderAmountDue(o));
+    var due = r.parts ? 0 : round2(orderAmountDue(o));
     var paidToDate = STATE.receipts.filter(function(x){ return x.orderId===r.orderId && !x.voided && String(x.createdAt) <= String(r.createdAt); }).reduce(function(s,x){ return s+(Number(x.amount)||0); }, 0);
     doc.setFillColor(MAROON[0],MAROON[1],MAROON[2]); doc.rect(108.5, y, R-108.5, 11, 'F');
     font('bold', 11); doc.setTextColor(255,255,255); doc.text('AMOUNT RECEIVED', lx, y+7, {align:'right'}); doc.text(pdfNum(r.amount), vx, y+7, {align:'right'});
@@ -5720,6 +5757,143 @@ import './platform.js?v=2026-12-11.73';
     STATE.openOrderId = r.orderId;
     openOrderChat(phone);
     attachFileToChat(phone, built.blob, built.filename, 'application/pdf', 'Hi '+(r.customerName||'there')+', thank you for your payment of '+money(r.amount)+'. Here is your receipt '+r.number+'.');
+    render();
+  }
+
+  /* ---------- one cash/card receipt across several outstanding invoices ---------- */
+  function outstandingInvoicesOf(c){
+    return custOrdersOf(c).filter(function(o){ return !o.quoteOnly && (hasInvoiceDoc(o) || isSale(o)) && payStatus(o).balance > 0.004; })
+      .sort(function(a,b){ return invoiceDateOf(a).localeCompare(invoiceDateOf(b)) || String(a.invoiceNumber||'').localeCompare(String(b.invoiceNumber||'')); });
+  }
+  function openMultiReceipt(orderIds, preselect){
+    var os = orderIds.map(function(id){ return STATE.orders.find(function(o){ return o.id===id; }); }).filter(function(o){ return o && payStatus(o).balance > 0.004; })
+      .sort(function(a,b){ return invoiceDateOf(a).localeCompare(invoiceDateOf(b)); });
+    if(!os.length){ toast('Nothing outstanding to pay'); return; }
+    var first = os[0], cust = STATE.customers.find(function(c){ return c.id===first.customerId; }) || {};
+    var f = {orderIds:os.map(function(o){ return o.id; }), customerId:first.customerId||null, customerName:first.customerName||cust.name||'', phone:first.phone||cust.phone||'',
+      amount:'', method:'cash', date:todayIso(), note:'', alloc:{}, error:'', busy:false, saved:null};
+    if(preselect){ var po = STATE.orders.find(function(o){ return o.id===preselect; }); if(po) f.amount = payStatus(po).balance.toFixed(2); }
+    STATE.multiReceipt = f; mrFill(); render();
+  }
+  function mrOrders(f){ return f.orderIds.map(function(id){ return STATE.orders.find(function(o){ return o.id===id; }); }).filter(Boolean); }
+  function mrNum(v){ return round2(String(v||'').replace(/[^0-9.\-]/g,'')) || 0; }
+  // Spread the amount over the invoices, oldest first.
+  function mrFill(){
+    var f = STATE.multiReceipt; if(!f) return;
+    var left = mrNum(f.amount); f.alloc = {};
+    mrOrders(f).forEach(function(o){ var b = Math.max(0, payStatus(o).balance); var a = round2(Math.min(b, left)); f.alloc[o.id] = a > 0 ? a.toFixed(2) : ''; left = round2(left - a); });
+  }
+  function mrTotals(f){
+    var amount = mrNum(f.amount);
+    var applied = round2(Object.keys(f.alloc).reduce(function(s,k){ return s + mrNum(f.alloc[k]); }, 0));
+    return {amount:amount, applied:applied, rest:round2(amount - applied)};
+  }
+  function mrSummaryHtml(f){
+    var t = mrTotals(f);
+    if(t.rest < -0.004) return '<span style="color:var(--critical);">Allocated '+money(t.applied)+' is more than the '+money(t.amount)+' received.</span>';
+    return 'Allocated '+money(t.applied)+' of '+money(t.amount)+(t.rest > 0.004 ? ' &middot; <strong>'+money(t.rest)+' kept on account</strong> as an overpayment for '+escapeHtml(f.customerName||'the customer') : '');
+  }
+  function mrRefresh(){
+    var f = STATE.multiReceipt; if(!f) return;
+    Object.keys(f.alloc).forEach(function(id){ var el = document.getElementById('mrA-'+id); if(el && document.activeElement!==el) el.value = f.alloc[id]; });
+    var sm = document.getElementById('mrSummary'); if(sm) sm.innerHTML = mrSummaryHtml(f);
+  }
+  function onMultiReceiptInput(el){
+    var f = STATE.multiReceipt; if(!f) return;
+    var k = el.getAttribute('data-mr');
+    if(k==='alloc'){ f.alloc[el.getAttribute('data-id')] = el.value; }
+    else { f[k] = el.value; if(k==='amount') mrFill(); }
+    mrRefresh();
+  }
+  function renderMultiReceiptModal(){
+    var f = STATE.multiReceipt; if(!f) return '';
+    if(f.saved){
+      var tot = round2(f.saved.reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0));
+      return '<div class="overlay" data-action="close-modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="Receipt saved" style="max-width:520px;">' +
+        '<div class="modal-head"><div><div class="jobno mono">'+escapeHtml(f.saved[0].groupNumber||f.saved[0].number)+'</div><h2>Receipt saved</h2></div><button class="modal-close" data-action="mr-close" aria-label="Close">&times;</button></div>' +
+        '<p style="margin-top:0;">'+money(tot)+' '+methodLabel(f.saved[0].method, true)+' payment from '+escapeHtml(f.customerName)+' on '+fullDate(f.saved[0].date)+':</p>' +
+        '<ul class="hint" style="margin:0 0 10px; padding-left:18px;">'+f.saved.map(function(r){ return '<li><span class="mono">'+escapeHtml(r.number)+'</span> — '+money(r.amount)+' '+(r.kind==='onaccount' ? 'kept on account' : 'on '+escapeHtml(r.invoiceNumber||r.jobNumber||''))+'</li>'; }).join('')+'</ul>' +
+        '<div class="modal-foot"><button class="btn btn-ghost" data-action="mr-close">Done</button><button class="btn" data-action="mr-pdf">Download PDF</button>' +
+          (waPhone(f.phone) && STATE.mcp ? '<button class="btn btn-primary" data-action="mr-wa">Send via WhatsApp</button>' : '') + '</div></div></div>';
+    }
+    var rows = mrOrders(f).map(function(o){
+      var st = payStatus(o);
+      return '<tr><td><span class="mono">'+escapeHtml(o.invoiceNumber||jobNo(o.id))+'</span><div class="hint" style="margin:0;">'+shortDate(invoiceDateOf(o))+' &middot; '+escapeHtml(o.title||'')+'</div></td>' +
+        '<td class="num">'+money(st.balance)+'</td>' +
+        '<td style="width:120px;"><input type="text" inputmode="decimal" id="mrA-'+o.id+'" data-mr="alloc" data-id="'+o.id+'" value="'+escapeHtml(f.alloc[o.id]||'')+'" placeholder="0.00"></td></tr>';
+    }).join('');
+    return '<div class="overlay" data-action="close-modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="Receive payment on invoices" style="max-width:600px;">' +
+      '<div class="modal-head"><div><div class="jobno mono">'+escapeHtml(f.customerName)+'</div><h2>Receive payment on invoices</h2></div><button class="modal-close" data-action="mr-close" aria-label="Close">&times;</button></div>' +
+      '<p class="hint" style="margin-top:0;">One cash or card payment, spread over the outstanding invoices — oldest first, or type the amount for each. Each invoice gets its part as a payment (also in Xero); anything left over stays on the customer’s account.</p>' +
+      (f.error ? '<div class="field-error" style="margin-bottom:8px;">'+escapeHtml(f.error)+'</div>' : '') +
+      '<div class="field-row">' +
+        '<div class="field"><label for="mrAmount">Amount received ('+escapeHtml(STATE.config.currency||'ZAR')+')</label><input type="text" inputmode="decimal" id="mrAmount" data-mr="amount" value="'+escapeHtml(String(f.amount))+'"></div>' +
+        '<div class="field"><label for="mrDate">Date</label><input type="date" id="mrDate" data-mr="date" value="'+escapeHtml(f.date)+'"></div>' +
+      '</div>' +
+      '<div class="field"><label>Paid by</label><div style="display:flex; gap:8px;">' +
+        '<button type="button" class="chip-toggle '+(f.method==='cash'?'active':'')+'" data-action="mr-method" data-m="cash">Cash</button>' +
+        '<button type="button" class="chip-toggle '+(f.method==='card'?'active':'')+'" data-action="mr-method" data-m="card">Card</button>' +
+      '</div></div>' +
+      '<div class="tbl-wrap"><table><thead><tr><th>Invoice</th><th class="num">Owing</th><th>Pay now</th></tr></thead><tbody>'+rows+'</tbody></table></div>' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0 12px;"><div class="hint" id="mrSummary" style="margin:0;">'+mrSummaryHtml(f)+'</div><button type="button" class="btn btn-ghost btn-sm" data-action="mr-fill">Fill oldest first</button></div>' +
+      '<div class="field"><label for="mrNote">Note (optional)</label><input type="text" id="mrNote" data-mr="note" value="'+escapeHtml(f.note||'')+'"></div>' +
+      '<div class="modal-foot"><button class="btn btn-ghost" data-action="mr-close">Cancel</button><button class="btn btn-primary" data-action="mr-save" '+(f.busy?'disabled':'')+'>'+(f.busy?'Saving…':'Save receipt')+'</button></div>' +
+    '</div></div>';
+  }
+  function saveMultiReceipt(){
+    var f = STATE.multiReceipt; if(!f || f.busy) return;
+    var t = mrTotals(f);
+    if(!(t.amount > 0)){ f.error = 'Enter the amount received.'; render(); return; }
+    if(f.method!=='cash' && f.method!=='card'){ f.error = 'Choose cash or card.'; render(); return; }
+    if(!f.date){ f.error = 'Choose the date.'; render(); return; }
+    if(STATE.cashups[f.date]){ f.error = 'The cash-up for '+fullDate(f.date)+' is already done. Use today’s date, or ask the owner to reopen that cash-up.'; render(); return; }
+    if(t.rest < -0.004){ f.error = 'The amounts per invoice add up to more than the amount received.'; render(); return; }
+    var parts = [], bad = '';
+    mrOrders(f).forEach(function(o){
+      var a = mrNum(f.alloc[o.id]); if(!(a > 0)) return;
+      if(a - payStatus(o).balance > 0.004) bad = (o.invoiceNumber||jobNo(o.id))+' only owes '+money(payStatus(o).balance)+'.';
+      parts.push({o:o, amount:a});
+    });
+    if(bad){ f.error = bad; render(); return; }
+    if(t.rest > 0.004 && !f.customerId){ f.error = 'This customer is not on file, so the extra '+money(t.rest)+' can’t be kept on account — allocate all of it.'; render(); return; }
+    f.busy = true; f.error = ''; render();
+    var member = currentTeamMember(), now = new Date().toISOString(), note = String(f.note||'').trim();
+    reserveNumbers('nextReceiptNumber', 1).then(function(n){
+      var base = 'DSX-R'+pad4(n), count = parts.length + (t.rest > 0.004 ? 1 : 0), k = 0;
+      var common = {date:f.date, createdAt:now, method:f.method, customerId:f.customerId, customerName:f.customerName, phone:f.phone, note:note,
+        receivedBy: member ? member.name : 'Owner', receivedById: member ? member.id : 'owner', voided:false, cashupDate:null, groupNumber:base, groupTotal:t.amount};
+      var recs = parts.map(function(p){ k++; return Object.assign({}, common, {number: count > 1 ? base+'-'+k : base, amount:p.amount, orderId:p.o.id, jobNumber:p.o.jobNumber||jobNo(p.o.id), jobTitle:p.o.title||'',
+        invoiceNumber: hasInvoiceDoc(p.o) ? p.o.invoiceNumber : '', kind:'payment'}); });
+      if(t.rest > 0.004){ k++; recs.push(Object.assign({}, common, {number: count > 1 ? base+'-'+k : base, amount:t.rest, orderId:null, jobNumber:'', jobTitle:'', invoiceNumber:'', kind:'onaccount',
+        note:(note ? note+' — ' : '')+'Rest of '+methodLabel(f.method)+' payment '+base+', kept on account'})); }
+      if(STATE.isLive && STATE.db){
+        return recs.reduce(function(pr, rec){ return pr.then(function(done){ return STATE.db.collection('receipts').add(rec).then(function(ref){ done.push(Object.assign({id:ref.id}, rec)); return done; }); }); }, Promise.resolve([]));
+      }
+      return recs.map(function(rec){ var r = Object.assign({id:uid()}, rec); STATE.receipts.push(r); return r; });
+    }).then(function(saved){ f.busy = false; f.saved = saved; render(); toast('Receipt '+(saved[0].groupNumber)+' saved'); })
+      .catch(function(){ f.busy = false; f.error = 'Couldn’t save — check your connection and try again.'; render(); });
+  }
+  function multiReceiptPdf(f){
+    var rs = f.saved || []; if(!rs.length) return null;
+    var tot = round2(rs.reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0));
+    return receiptPdf({number:rs[0].groupNumber||rs[0].number, date:rs[0].date, createdAt:rs[0].createdAt, method:rs[0].method, amount:tot, customerName:f.customerName, phone:f.phone,
+      receivedBy:rs[0].receivedBy, note:String(f.note||'').trim(), parts:rs});
+  }
+  function downloadMultiReceipt(){
+    var built = multiReceiptPdf(STATE.multiReceipt||{}); if(!built) return;
+    if(STATE.downloads){ STATE.downloads.save({filename:built.filename, data:built.blob}).catch(function(err){ if(!err||err.code!=='declined') fallbackDownload(built.blob, built.filename); }); }
+    else fallbackDownload(built.blob, built.filename);
+  }
+  function sendMultiReceiptWhatsapp(){
+    var f = STATE.multiReceipt; if(!f || !f.saved) return;
+    var phone = waPhone(f.phone); if(!phone){ toast('No phone number on file for this customer'); return; }
+    if(!STATE.mcp){ toast('WhatsApp isn’t set up — download the receipt instead'); return; }
+    var built = multiReceiptPdf(f); if(!built) return;
+    var tot = round2(f.saved.reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0)), num = f.saved[0].groupNumber;
+    STATE.multiReceipt = null;
+    var oid = (f.saved.find(function(r){ return r.orderId; })||{}).orderId; if(oid) STATE.openOrderId = oid;
+    openOrderChat(phone);
+    attachFileToChat(phone, built.blob, built.filename, 'application/pdf', 'Hi '+(f.customerName||'there')+', thank you for your payment of '+money(tot)+'. Here is your receipt '+num+'.');
     render();
   }
 
@@ -7403,9 +7577,11 @@ import './platform.js?v=2026-12-11.73';
       var head = '<tr class="row-btn" data-action="age-toggle" data-id="'+escapeHtml(g.key)+'"><td><strong>'+(open?'▾ ':'▸ ')+escapeHtml(g.name)+'</strong><div class="hint" style="margin:0;">'+g.invoices.length+' invoice'+(g.invoices.length===1?'':'s')+(g.phone?' &middot; '+escapeHtml(g.phone):'')+'</div></td>' +
         AGE_BUCKETS.map(function(b){ return cell(g[b.key]); }).join('') + '<td class="num"><strong>'+money(g.total)+'</strong></td></tr>';
       if(!open) return head;
+      if(!isTechnician() && g.invoices.length > 1) head += '<tr class="age-inv"><td colspan="7" style="padding-left:26px;"><button class="btn btn-sm" data-action="mr-open" data-ids="'+g.invoices.map(function(x){ return x.o.id; }).join(',')+'">Receive payment on several invoices</button></td></tr>';
       return head + g.invoices.map(function(x){
         return '<tr class="age-inv row-btn" data-action="open-order" data-id="'+x.o.id+'"><td style="padding-left:26px;"><span class="mono">'+escapeHtml(x.number)+'</span> &middot; '+shortDate(x.date)+' &middot; '+x.days+' day'+(x.days===1?'':'s')+(x.overdue?(' &middot; <span style="color:#a12222;">'+x.overdue+' overdue</span>'):'')+
-          '<div class="hint" style="margin:0;">Invoice '+money(x.gross)+(x.paid?' &middot; paid '+money(x.paid):'')+(x.credit?' &middot; credited '+money(x.credit):'')+'</div></td>' +
+          '<div class="hint" style="margin:0;">Invoice '+money(x.gross)+(x.paid?' &middot; paid '+money(x.paid):'')+(x.credit?' &middot; credited '+money(x.credit):'')+'</div>' +
+          (isTechnician() ? '' : '<button class="btn btn-ghost btn-sm" style="margin-top:4px;" data-action="receipt-new" data-id="'+x.o.id+'">Receive payment</button>')+'</td>' +
           AGE_BUCKETS.map(function(b){ return cell(b.key===x.bucket ? x.balance : 0); }).join('') + '<td class="num">'+money(x.balance)+'</td></tr>';
       }).join('');
     }).join('') + '<tr class="total-row"><td>Total &middot; '+a.rows.length+' customer'+(a.rows.length===1?'':'s')+'</td>'+AGE_BUCKETS.map(function(b){ return '<td class="num">'+money(t[b.key])+'</td>'; }).join('')+'<td class="num">'+money(t.total)+'</td></tr>' +
